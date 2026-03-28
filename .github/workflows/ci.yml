@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+    branches: [main, master, develop]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    strategy:
+      matrix:
+        node-version: [18.x, 20.x]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - run: npm ci
+
+      - name: Run linting
+        run: npm run lint
+
+      - name: Run type checking
+        run: npm run type-check
+
+      - name: Run tests with coverage
+        run: npm run test:coverage
+
+      - name: Check coverage thresholds
+        if: matrix.node-version == '20.x'
+        run: |
+          echo "### Coverage results" >> "$GITHUB_STEP_SUMMARY"
+
+          COVERAGE_OUTPUT=$(npm run coverage 2>&1)
+          echo "$COVERAGE_OUTPUT"
+
+          COVERAGE_LINE=$(echo "$COVERAGE_OUTPUT" | grep "All files" | head -1)
+          echo "Coverage line: '$COVERAGE_LINE'"
+
+          if [ -n "$COVERAGE_LINE" ]; then
+            STATEMENTS=$(echo "$COVERAGE_LINE" | awk -F'|' '{gsub(/[[:space:]]/, "", $2); print $2}')
+            BRANCHES=$(echo "$COVERAGE_LINE" | awk -F'|' '{gsub(/[[:space:]]/, "", $3); print $3}')
+            FUNCTIONS=$(echo "$COVERAGE_LINE" | awk -F'|' '{gsub(/[[:space:]]/, "", $4); print $4}')
+            LINES=$(echo "$COVERAGE_LINE" | awk -F'|' '{gsub(/[[:space:]]/, "", $5); print $5}')
+          else
+            echo "Could not parse coverage line"
+            exit 1
+          fi
+
+          for name in STATEMENTS BRANCHES FUNCTIONS LINES; do
+            eval "v=\$$name"
+            if ! [[ "$v" =~ ^[0-9]+\.?[0-9]*$ ]]; then
+              echo "Invalid $name: '$v'"
+              exit 1
+            fi
+          done
+
+          THRESHOLD=80
+          FAILED=false
+          for pair in "STATEMENTS:$STATEMENTS" "BRANCHES:$BRANCHES" "FUNCTIONS:$FUNCTIONS" "LINES:$LINES"; do
+            label="${pair%%:*}"
+            val="${pair#*:}"
+            if (( $(echo "$val < $THRESHOLD" | bc -l) )); then
+              echo "❌ $label ($val%) below $THRESHOLD%"
+              FAILED=true
+            fi
+          done
+
+          if [ "$FAILED" = true ]; then
+            exit 1
+          fi
+          echo "✅ Coverage thresholds met (>= ${THRESHOLD}%)"
