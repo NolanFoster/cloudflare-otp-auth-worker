@@ -143,7 +143,7 @@ graph LR
 
 ### 2. **OTP Management System**
 - **Storage**: Cloudflare KV with automatic TTL
-- **Security**: SHA-256 hashing with unique salts
+- **Security**: SHA-256 hashing with unique salts; OTPs generated with the Web Crypto CSPRNG and compared in constant time
 - **Expiration**: 5-minute TTL with automatic cleanup
 - **Rate Limiting**: 3 attempts per OTP with cooldown
 
@@ -158,6 +158,20 @@ graph LR
 - **Templates**: Professional OTP delivery emails
 - **Fallback**: Graceful degradation if email service unavailable
 - **Security**: No sensitive data in email content
+
+## Post-Quantum Cryptography Posture
+
+Where each piece of auth stands against a cryptographically relevant quantum computer (NIST FIPS 203/204/205, CNSA 2.0):
+
+| Component | Primitive | Quantum status | Notes |
+|---|---|---|---|
+| Session JWTs | HMAC-SHA-512 (`HS512`) | Safe | Symmetric MACs are not broken by Shor's algorithm. Grover's search at most halves key strength, so a 256-bit+ secret stays at 128-bit+ security. HS512 matches CNSA 2.0's SHA-384/512 guidance. |
+| OTP storage | Salted SHA-256 | Safe | Hash preimage resistance holds; the 6-digit OTP space, not the hash, bounds strength, and is protected by short TTL and the attempt limit. |
+| Email → user ID | SHA-256 | Safe | Used as an identifier, not a secret. |
+| Randomness | `crypto.getRandomValues` / `randomUUID` | Safe | CSPRNG; unaffected by quantum attacks. |
+| Browser → worker TLS | Terminated by Cloudflare | Safe with modern clients | Cloudflare negotiates hybrid X25519 + ML-KEM-768 (FIPS 203) key agreement with browsers that support it. No worker change needed. |
+
+This worker uses no public-key signatures of its own, so it has no exposure to Shor's algorithm. If passkeys or asymmetric JWTs (RS256/ES256) are added later, plan for ML-DSA (FIPS 204).
 
 ## Data Flow Architecture
 
