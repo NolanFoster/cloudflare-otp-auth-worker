@@ -94,6 +94,104 @@ button.secondary { background: transparent; color: var(--text); border: 1px soli
 </html>`;
 }
 
+/** CSP-nonce-scoped WebAuthn assertion ceremony for branded login. */
+function passkeyLoginScript(opts: {
+  nonce: string;
+  authRequestId: string;
+  csrfToken: string;
+}): string {
+  const authRequestId = JSON.stringify(opts.authRequestId);
+  const csrf = JSON.stringify(opts.csrfToken);
+  return `<script nonce="${opts.nonce}">
+(function () {
+  function b64urlToBuf(s) {
+    var pad = '='.repeat((4 - (s.length % 4)) % 4);
+    var b64 = (s + pad).replace(/-/g, '+').replace(/_/g, '/');
+    var bin = atob(b64);
+    var out = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out.buffer;
+  }
+  function bufToB64url(buf) {
+    var bytes = new Uint8Array(buf);
+    var bin = '';
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
+  }
+  function setErr(msg) {
+    var el = document.getElementById('passkey-error');
+    if (el) { el.textContent = msg; el.hidden = false; }
+  }
+  async function runPasskeyLogin() {
+    if (!window.PublicKeyCredential) {
+      setErr('Passkeys are not supported in this browser.');
+      return;
+    }
+    var emailEl = document.getElementById('email');
+    var email = emailEl && emailEl.value ? emailEl.value.trim() : '';
+    var qs = 'auth_request_id=' + encodeURIComponent(${authRequestId});
+    if (email) qs += '&email=' + encodeURIComponent(email);
+    var startRes = await fetch('/passkeys/login/start?' + qs, { credentials: 'same-origin' });
+    if (!startRes.ok) {
+      setErr('Unable to start passkey sign-in.');
+      return;
+    }
+    var started = await startRes.json();
+    var pub = started.options && started.options.publicKey ? started.options.publicKey : started.options;
+    if (!pub || !pub.challenge) {
+      setErr('Invalid passkey challenge.');
+      return;
+    }
+    var publicKey = Object.assign({}, pub, {
+      challenge: b64urlToBuf(pub.challenge),
+      allowCredentials: (pub.allowCredentials || []).map(function (c) {
+        return Object.assign({}, c, { id: typeof c.id === 'string' ? b64urlToBuf(c.id) : c.id });
+      })
+    });
+    var cred = await navigator.credentials.get({ publicKey: publicKey });
+    if (!cred) {
+      setErr('Passkey sign-in was cancelled.');
+      return;
+    }
+    var assertion = {
+      id: cred.id,
+      rawId: bufToB64url(cred.rawId),
+      type: cred.type,
+      response: {
+        clientDataJSON: bufToB64url(cred.response.clientDataJSON),
+        authenticatorData: bufToB64url(cred.response.authenticatorData),
+        signature: bufToB64url(cred.response.signature),
+        userHandle: cred.response.userHandle ? bufToB64url(cred.response.userHandle) : null
+      },
+      clientExtensionResults: cred.getClientExtensionResults ? cred.getClientExtensionResults() : {}
+    };
+    var finishRes = await fetch('/passkeys/login/finish', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        challenge_id: started.challenge_id,
+        auth_request_id: ${authRequestId},
+        csrf: ${csrf},
+        response: assertion
+      })
+    });
+    if (!finishRes.ok) {
+      setErr('Passkey authentication failed.');
+      return;
+    }
+    window.location.href = '/authorize/continue?auth_request_id=' + encodeURIComponent(${authRequestId});
+  }
+  var btn = document.getElementById('passkey-login');
+  if (btn) {
+    btn.addEventListener('click', function () {
+      runPasskeyLogin().catch(function () { setErr('Passkey sign-in failed.'); });
+    });
+  }
+})();
+</script>`;
+}
+
 export function renderLoginPage(opts: {
   app: AppConfig;
   authRequestId: string;
@@ -106,19 +204,28 @@ export function renderLoginPage(opts: {
 }): { html: string; headers: HeadersInit } {
   const err = opts.error ? `<p class="err" role="alert">${escapeHtml(opts.error)}</p>` : '';
   const passkeyBtn = opts.passkeysEnabled
-    ? `<button type="submit" class="secondary" name="action" value="passkey">Sign in with passkey</button>`
+    ? `<p id="passkey-error" class="err" role="alert" hidden></p>
+<button type="button" class="secondary" id="passkey-login">Sign in with passkey</button>`
+    : '';
+  const passkeyScript = opts.passkeysEnabled
+    ? passkeyLoginScript({
+        nonce: opts.nonce,
+        authRequestId: opts.authRequestId,
+        csrfToken: opts.csrfToken
+      })
     : '';
   const body = `
 ${err}
 <p class="muted">Sign in to continue to the application.</p>
-<form method="POST" action="/authorize/login">
+<form method="POST" action="/authorize/login" id="login-form">
   <input type="hidden" name="auth_request_id" value="${escapeHtml(opts.authRequestId)}" />
   <input type="hidden" name="csrf" value="${escapeHtml(opts.csrfToken)}" />
   <label for="email">Email</label>
   <input id="email" name="email" type="email" autocomplete="username webauthn" required value="${escapeHtml(opts.email ?? '')}" />
   <button type="submit" name="action" value="otp">Continue with email</button>
-  ${passkeyBtn}
-</form>`;
+</form>
+${passkeyBtn}
+${passkeyScript}`;
   const html = layout({
     app: opts.app,
     nonce: opts.nonce,

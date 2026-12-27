@@ -411,12 +411,18 @@ authorizeRoutes.post('/authorize/login', async (c) => {
     }
 
     if (action === 'passkey' && passkeysEnabled(c.env)) {
-      // Email-first passkey lookup — never leak via allowCredentials.
-      // Redirect to passkey assertion start with uniform behavior.
-      return c.redirect(
-        `/passkeys/login/start?auth_request_id=${encodeURIComponent(authRequestId)}&email=${encodeURIComponent(email)}`,
-        303
-      );
+      // Passkey ceremony runs client-side via the nonce-scoped login script.
+      // Re-render login if a legacy form post still targets this action.
+      const page = renderLoginPage({
+        app,
+        authRequestId,
+        csrfToken: csrf!,
+        nonce,
+        email,
+        passkeysEnabled: true,
+        error: 'Use the Sign in with passkey button'
+      });
+      return htmlResponse(page.html, page.headers);
     }
 
     const sendResult = await storeOAuthOtp(db, app.app_id, email);
@@ -636,6 +642,62 @@ authorizeRoutes.post('/authorize/consent', async (c) => {
     });
   } catch (err) {
     console.error('authorize consent error', err);
+    return c.text('Internal Server Error', 500);
+  }
+});
+
+/**
+ * GET /authorize/continue — resume after passkey login finish (session cookie set).
+ * Renders consent when auth_request.step is already 'consent'.
+ */
+authorizeRoutes.get('/authorize/continue', async (c) => {
+  try {
+    const db = requireAuthDb(c.env);
+    const apps = loadApps(c.env);
+    if (!apps.ok) {
+      return c.text('Misconfigured', 500);
+    }
+
+    const authRequestId = c.req.query('auth_request_id') || '';
+    const authRequest = await loadAuthRequest(db, authRequestId);
+    if (!authRequest || authRequest.expires_at < Date.now()) {
+      return c.text('Authorization request expired', 400);
+    }
+
+    const cookieCsrf = readCookie(c.req.header('Cookie'), CSRF_COOKIE);
+    if (!cookieCsrf || !(await verifyCsrf(cookieCsrf, authRequest.id, authRequest.csrf_hash))) {
+      return c.text('Invalid CSRF token', 403);
+    }
+
+    const app = validateAppLogo(apps.byId.get(authRequest.app_id)!, c.env);
+    const nonce = newNonce();
+
+    if (authRequest.step === 'consent' && authRequest.user_id) {
+      const client = await loadClient(db, authRequest.client_id);
+      const page = renderConsentPage({
+        app,
+        authRequestId,
+        csrfToken: cookieCsrf,
+        nonce,
+        clientName: client?.client_name || 'Application',
+        scopes: authRequest.scope.split(/\s+/).filter(Boolean),
+        redirectUri: authRequest.redirect_uri
+      });
+      return htmlResponse(page.html, page.headers);
+    }
+
+    const page = renderLoginPage({
+      app,
+      authRequestId,
+      csrfToken: cookieCsrf,
+      nonce,
+      email: authRequest.email || undefined,
+      passkeysEnabled: passkeysEnabled(c.env),
+      error: authRequest.step !== 'login' ? undefined : 'Sign in to continue'
+    });
+    return htmlResponse(page.html, page.headers);
+  } catch (err) {
+    console.error('authorize continue error', err);
     return c.text('Internal Server Error', 500);
   }
 });

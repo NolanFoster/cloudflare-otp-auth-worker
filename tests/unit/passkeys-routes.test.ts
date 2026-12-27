@@ -38,6 +38,8 @@ import { DEMO_APPS_CONFIG, generateTestSigningMaterial } from '../helpers/oauth-
 import { hashCsrf, newCsrfToken, csrfCookieHeader } from '@/oauth/csrf';
 import { createSessionToken, sessionCookieHeader } from '@/oauth/sessions';
 import { bytesToBase64Url } from '@/oauth/base64';
+import { renderLoginPage, newNonce } from '@/oauth/ui';
+import { parseAppsConfig } from '@/oauth/apps';
 import type { Env } from '@/types/env';
 
 describe('passkeys routes HTTP', () => {
@@ -86,7 +88,46 @@ describe('passkeys routes HTTP', () => {
     return { csrf };
   }
 
-  it('starts and finishes discoverable login', async () => {
+  async function sessionCookie(userId = 'user-pk'): Promise<{ cookie: string; csrf: string }> {
+    const csrf = newCsrfToken();
+    const { token } = await createSessionToken(
+      { userId, email: 'u@example.com', appId: 'demo' },
+      env.OAUTH_SESSION_SECRET!
+    );
+    const cookie = [
+      csrfCookieHeader(csrf).split(';')[0],
+      sessionCookieHeader('demo', token).split(';')[0]
+    ].join('; ');
+    return { cookie, csrf };
+  }
+
+  it('login HTML includes nonce-scoped passkey ceremony script', () => {
+    const apps = parseAppsConfig(DEMO_APPS_CONFIG);
+    expect(apps.ok).toBe(true);
+    if (!apps.ok) {
+      return;
+    }
+    const nonce = newNonce();
+    const page = renderLoginPage({
+      app: apps.apps[0]!,
+      authRequestId: 'ar-login',
+      csrfToken: 'csrf-token-value',
+      nonce,
+      passkeysEnabled: true
+    });
+    expect(page.html).toContain(`nonce="${nonce}"`);
+    expect(page.html).toContain('id="passkey-login"');
+    expect(page.html).toContain('navigator.credentials.get');
+    expect(page.html).toContain('/passkeys/login/start');
+    expect(page.html).toContain('/passkeys/login/finish');
+    expect(page.html).toContain('/authorize/continue');
+    expect(page.html).toContain('addEventListener');
+    expect(page.html).not.toContain('onclick=');
+    const headers = page.headers as Record<string, string>;
+    expect(headers['Content-Security-Policy']).toContain(`script-src 'nonce-${nonce}'`);
+  });
+
+  it('starts and finishes discoverable login then continues to consent', async () => {
     const { csrf } = await seedAuthRequest();
     const start = await app.fetch(
       new Request(
@@ -125,28 +166,36 @@ describe('passkeys routes HTTP', () => {
       env
     );
     expect(finish.status).toBe(200);
+    const finished = (await finish.json()) as { success: boolean; continue_url: string };
+    expect(finished.success).toBe(true);
+    expect(finished.continue_url).toContain('/authorize/continue');
+
+    const row = db.sqlite
+      .prepare(`SELECT step, user_id FROM auth_requests WHERE id = ?`)
+      .get('ar-pk') as { step: string; user_id: string };
+    expect(row.step).toBe('consent');
+    expect(row.user_id).toBe('user-pk');
+
+    const cont = await app.fetch(
+      new Request('http://localhost/authorize/continue?auth_request_id=ar-pk', {
+        headers: { Cookie: `__Host-oauth_csrf=${csrf}` }
+      }),
+      env
+    );
+    expect(cont.status).toBe(200);
+    const html = await cont.text();
+    expect(html).toContain('Consent');
+    expect(html).toContain('/authorize/consent');
   });
 
-  it('lists passkeys and manages register/rename/delete with CSRF+Origin', async () => {
-    const csrf = newCsrfToken();
-    const { token, sessionId } = await createSessionToken(
-      { userId: 'user-pk', email: 'u@example.com', appId: 'demo' },
-      env.OAUTH_SESSION_SECRET!
-    );
-    // Management auth expects csrf === cookie and hash(csrf, sessionId)
-    const cookie = [
-      csrfCookieHeader(csrf).split(';')[0],
-      sessionCookieHeader('demo', token).split(';')[0]
-    ].join('; ');
-
-    // Ensure hash binding works: requireManagementAuth uses hashCsrf(cookie, sessionId)
-    expect(await hashCsrf(csrf, sessionId)).toBeTruthy();
+  it('lists passkeys with escaped names and enroll page ceremony script', async () => {
+    const { cookie, csrf } = await sessionCookie();
 
     db.sqlite
       .prepare(
         `INSERT INTO webauthn_credentials
           (credential_id, user_id, app_id, public_key, counter, transports, device_type, backed_up, friendly_name, created_at, last_used_at, flagged_at)
-         VALUES ('list-cred', 'user-pk', 'demo', ?, 0, NULL, NULL, 0, 'Old', ?, NULL, NULL)`
+         VALUES ('<img src=x onerror=alert(1)>', 'user-pk', 'demo', ?, 0, NULL, NULL, 0, '<script>evil</script>', ?, NULL, NULL)`
       )
       .run(bytesToBase64Url(new Uint8Array([9])), Date.now());
 
@@ -155,7 +204,43 @@ describe('passkeys routes HTTP', () => {
       env
     );
     expect(page.status).toBe(200);
-    expect(await page.text()).toContain('Passkeys');
+    const html = await page.text();
+    expect(html).toContain('Passkeys');
+    expect(html).toContain('/passkeys/enroll');
+    expect(html).toContain('pk-delete');
+    expect(html).toContain('pk-rename');
+    expect(html).toContain("'/passkeys/delete'");
+    expect(html).toContain("'/passkeys/rename'");
+    expect(html).toContain(csrf);
+    expect(html).not.toContain('<script>evil</script>');
+    expect(html).toContain('&lt;script&gt;evil&lt;/script&gt;');
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(html).toContain('addEventListener');
+    expect(html).not.toContain('onclick=');
+
+    const enroll = await app.fetch(
+      new Request('http://localhost/passkeys/enroll?app_id=demo', { headers: { Cookie: cookie } }),
+      env
+    );
+    expect(enroll.status).toBe(200);
+    const enrollHtml = await enroll.text();
+    expect(enrollHtml).toContain('navigator.credentials.create');
+    expect(enrollHtml).toContain('/passkeys/register/start');
+    expect(enrollHtml).toContain('/passkeys/register/finish');
+    expect(enrollHtml).toContain('id="enroll-start"');
+    expect(enrollHtml).toContain(csrf);
+  });
+
+  it('manages register/rename/delete with CSRF+Origin and rejects missing checks', async () => {
+    const { cookie, csrf } = await sessionCookie();
+
+    db.sqlite
+      .prepare(
+        `INSERT INTO webauthn_credentials
+          (credential_id, user_id, app_id, public_key, counter, transports, device_type, backed_up, friendly_name, created_at, last_used_at, flagged_at)
+         VALUES ('list-cred', 'user-pk', 'demo', ?, 0, NULL, NULL, 0, 'Old', ?, NULL, NULL)`
+      )
+      .run(bytesToBase64Url(new Uint8Array([9])), Date.now());
 
     const regStart = await app.fetch(
       new Request('http://localhost/passkeys/register/start', {
@@ -225,32 +310,53 @@ describe('passkeys routes HTTP', () => {
     );
     expect(del.status).toBe(200);
 
-    // HTML form delete
-    db.sqlite
-      .prepare(
-        `INSERT INTO webauthn_credentials
-          (credential_id, user_id, app_id, public_key, counter, transports, device_type, backed_up, friendly_name, created_at, last_used_at, flagged_at)
-         VALUES ('form-cred', 'user-pk', 'demo', ?, 0, NULL, NULL, 0, 'F', ?, NULL, NULL)`
-      )
-      .run(bytesToBase64Url(new Uint8Array([8])), Date.now());
-
-    const formDel = await app.fetch(
+    // Missing Origin
+    const noOrigin = await app.fetch(
       new Request('http://localhost/passkeys/delete', {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          Origin: 'https://auth.example.com',
+          'Content-Type': 'application/json',
           Cookie: cookie
         },
-        body: new URLSearchParams({
-          app_id: 'demo',
-          credential_id: 'form-cred',
-          csrf
-        }),
-        redirect: 'manual'
+        body: JSON.stringify({ app_id: 'demo', csrf, credential_id: 'list-cred' })
       }),
       env
     );
-    expect([303, 302]).toContain(formDel.status);
+    expect(noOrigin.status).toBe(403);
+
+    // Bad CSRF
+    const badCsrf = await app.fetch(
+      new Request('http://localhost/passkeys/rename', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://auth.example.com',
+          Cookie: cookie
+        },
+        body: JSON.stringify({
+          app_id: 'demo',
+          csrf: 'wrong',
+          credential_id: 'list-cred',
+          friendly_name: 'x'
+        })
+      }),
+      env
+    );
+    expect(badCsrf.status).toBe(403);
+
+    // Bad Origin
+    const badOrigin = await app.fetch(
+      new Request('http://localhost/passkeys/register/start', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://evil.example.com',
+          Cookie: cookie
+        },
+        body: JSON.stringify({ app_id: 'demo', csrf })
+      }),
+      env
+    );
+    expect(badOrigin.status).toBe(403);
   });
 });

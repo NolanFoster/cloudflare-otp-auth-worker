@@ -161,6 +161,9 @@ describe('branch coverage sweeps', () => {
     const page = await app.fetch(new Request(url), env);
     const html = await page.text();
     expect(html).toContain('Sign in with passkey');
+    expect(html).toContain('id="passkey-login"');
+    expect(html).toContain('navigator.credentials.get');
+    expect(html).toContain('addEventListener');
     const csrf = /__Host-oauth_csrf=([^;]+)/.exec(page.headers.get('Set-Cookie') || '')?.[1]!;
     const authRequestId = /name="auth_request_id" value="([^"]+)"/.exec(html)?.[1]!;
 
@@ -212,12 +215,14 @@ describe('branch coverage sweeps', () => {
           csrf,
           email: 'a@example.com',
           action: 'passkey'
-        }),
-        redirect: 'manual'
+        })
       }),
       env
     );
-    expect([302, 303]).toContain(passkey.status);
+    expect(passkey.status).toBe(200);
+    const passkeyHtml = await passkey.text();
+    expect(passkeyHtml).toContain('id="passkey-login"');
+    expect(passkeyHtml).toContain('navigator.credentials.get');
 
     const otpPage = await app.fetch(
       new Request('http://localhost/authorize/login', {

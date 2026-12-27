@@ -14,8 +14,10 @@ import {
 import {
   CSRF_COOKIE,
   hashCsrf,
+  newCsrfToken,
   readCookie,
-  verifyCsrf
+  verifyCsrf,
+  csrfCookieHeader
 } from '../oauth/csrf';
 import {
   createSessionToken,
@@ -34,11 +36,7 @@ import {
   listCredentials,
   renameCredential
 } from './service';
-import {
-  htmlResponse,
-  newNonce,
-  renderConsentPage
-} from '../oauth/ui';
+import { renderPasskeyEnrollPage, renderPasskeysListPage } from './ui';
 
 export const passkeyRoutes = new Hono<{ Bindings: Env }>();
 
@@ -124,10 +122,8 @@ async function requireManagementAuth(c: {
   // CSRF bound to session_id
   const cookieCsrf = readCookie(c.req.header('Cookie'), CSRF_COOKIE);
   const expectedHash = await hashCsrf(cookieCsrf || '', session.sessionId);
-  // For management, require form/json csrf to match cookie and bind to session
   const formOk = csrf && cookieCsrf && (await verifyCsrf(csrf, session.sessionId, expectedHash));
   const cookieOk = cookieCsrf && (await verifyCsrf(cookieCsrf, session.sessionId, expectedHash));
-  // Simpler binding: both tokens equal and hash(token:sessionId) verified
   if (!formOk || !cookieOk || csrf !== cookieCsrf) {
     return {
       ok: false,
@@ -139,6 +135,37 @@ async function requireManagementAuth(c: {
   }
 
   return { ok: true, userId: session.userId, appId, origin, body };
+}
+
+async function requireManagementSessionPage(c: {
+  req: { query: (n: string) => string | undefined; header: (n: string) => string | undefined };
+  env: Env;
+  text: (b: string, s?: number) => Response;
+}): Promise<
+  | { ok: true; userId: string; appId: string; csrf: string; setCsrfCookie: boolean }
+  | { ok: false; response: Response }
+> {
+  const appId = c.req.query('app_id') || '';
+  const apps = loadApps(c.env);
+  if (!apps.ok || !apps.byId.has(appId)) {
+    return { ok: false, response: c.text('Unknown app', 400) };
+  }
+  const app = apps.byId.get(appId)!;
+  const mode = app.sso_mode ?? 'isolated';
+  const secret = sessionSecret(c.env);
+  const sess = readSessionCookie(c.req.header('Cookie'), appId, mode);
+  const session = secret ? await verifySessionToken(sess, secret, mode === 'isolated' ? appId : undefined) : null;
+  if (!session) {
+    return { ok: false, response: c.text('Sign in required', 401) };
+  }
+
+  let csrf = readCookie(c.req.header('Cookie'), CSRF_COOKIE);
+  let setCsrfCookie = false;
+  if (!csrf) {
+    csrf = newCsrfToken();
+    setCsrfCookie = true;
+  }
+  return { ok: true, userId: session.userId, appId, csrf, setCsrfCookie };
 }
 
 /** Discoverable / email-first login start — uniform allowCredentials. */
@@ -212,7 +239,6 @@ passkeyRoutes.post('/passkeys/login/finish', async (c) => {
       return c.json({ error: 'authentication_failed' }, 401);
     }
 
-    // We may not have plaintext email from discoverable login — use auth_request email if present
     const email = authRequest.email || `${result.userId}@users.local`;
     await db
       .prepare(
@@ -234,10 +260,14 @@ passkeyRoutes.post('/passkeys/login/finish', async (c) => {
       headers.append('Set-Cookie', sessionCookieHeader(app.app_id, token, mode));
     }
 
-    return new Response(JSON.stringify({ success: true, next: 'consent' }), {
-      status: 200,
-      headers
-    });
+    return new Response(
+      JSON.stringify({
+        success: true,
+        next: 'consent',
+        continue_url: `/authorize/continue?auth_request_id=${encodeURIComponent(authRequest.id)}`
+      }),
+      { status: 200, headers }
+    );
   } catch (err) {
     console.error(err);
     return c.json({ error: 'server_error' }, 500);
@@ -245,45 +275,42 @@ passkeyRoutes.post('/passkeys/login/finish', async (c) => {
 });
 
 passkeyRoutes.get('/passkeys', async (c) => {
-  if (!passkeysEnabled(c.env)) {
-    return c.text('Not Found', 404);
-  }
-  const appId = c.req.query('app_id') || '';
-  const apps = loadApps(c.env);
-  if (!apps.ok || !apps.byId.has(appId)) {
-    return c.text('Unknown app', 400);
-  }
-  const app = apps.byId.get(appId)!;
-  const mode = app.sso_mode ?? 'isolated';
-  const secret = sessionSecret(c.env);
-  const sess = readSessionCookie(c.req.header('Cookie'), appId, mode);
-  const session = secret ? await verifySessionToken(sess, secret, mode === 'isolated' ? appId : undefined) : null;
-  if (!session) {
-    return c.text('Sign in required', 401);
+  const page = await requireManagementSessionPage(c);
+  if (!page.ok) {
+    return page.response;
   }
 
   const db = requireAuthDb(c.env);
-  const creds = await listCredentials(db, session.userId, appId);
-  const nonce = newNonce();
-  const items = creds
-    .map(
-      (cr) =>
-        `<li><code>${cr.credential_id.slice(0, 12)}…</code> ${cr.friendly_name || ''} <form style="display:inline" method="post" action="/passkeys/delete"><input type="hidden" name="app_id" value="${appId}"/><input type="hidden" name="credential_id" value="${cr.credential_id}"/><button type="submit">Delete</button></form></li>`
-    )
-    .join('');
-
-  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>Passkeys</title>
-<style nonce="${nonce}">body{font-family:system-ui;padding:24px;max-width:520px;margin:auto}</style></head>
-<body><h1>Passkeys</h1><ul>${items || '<li>No passkeys yet</li>'}</ul>
-<p><a href="/passkeys/enroll?app_id=${encodeURIComponent(appId)}">Add passkey</a></p>
-</body></html>`;
-  return htmlResponse(html, {
-    'Content-Type': 'text/html; charset=utf-8',
-    'X-Frame-Options': 'DENY',
-    'Referrer-Policy': 'no-referrer',
-    'Content-Security-Policy': `default-src 'none'; style-src 'nonce-${nonce}'; script-src 'none'; form-action 'self'; frame-ancestors 'none'`,
-    'Cache-Control': 'no-store'
+  const creds = await listCredentials(db, page.userId, page.appId);
+  const response = renderPasskeysListPage({
+    appId: page.appId,
+    csrfToken: page.csrf,
+    credentials: creds
   });
+  if (page.setCsrfCookie) {
+    const headers = new Headers(response.headers);
+    headers.append('Set-Cookie', csrfCookieHeader(page.csrf));
+    return new Response(response.body, { status: response.status, headers });
+  }
+  return response;
+});
+
+passkeyRoutes.get('/passkeys/enroll', async (c) => {
+  const page = await requireManagementSessionPage(c);
+  if (!page.ok) {
+    return page.response;
+  }
+
+  const response = renderPasskeyEnrollPage({
+    appId: page.appId,
+    csrfToken: page.csrf
+  });
+  if (page.setCsrfCookie) {
+    const headers = new Headers(response.headers);
+    headers.append('Set-Cookie', csrfCookieHeader(page.csrf));
+    return new Response(response.body, { status: response.status, headers });
+  }
+  return response;
 });
 
 passkeyRoutes.post('/passkeys/register/start', async (c) => {
@@ -341,51 +368,11 @@ passkeyRoutes.post('/passkeys/rename', async (c) => {
 });
 
 passkeyRoutes.post('/passkeys/delete', async (c) => {
-  // Support JSON management API with CSRF+Origin, and HTML form posts with CSRF cookie
-  const origin = c.req.header('Origin');
-  const ct = c.req.header('Content-Type') || '';
-
-  if (ct.includes('application/json')) {
-    const auth = await requireManagementAuth(c);
-    if (!auth.ok) {
-      return auth.response;
-    }
-    const db = requireAuthDb(c.env);
-    const ok = await deleteCredential(db, auth.userId, String(auth.body.credential_id || ''));
-    return c.json({ success: ok }, ok ? 200 : 404);
+  const auth = await requireManagementAuth(c);
+  if (!auth.ok) {
+    return auth.response;
   }
-
-  // HTML form: require Origin (or same-site) + CSRF cookie bound via session
-  if (origin && !parseRpOrigins(c.env).includes(origin)) {
-    return c.text('Forbidden', 403);
-  }
-
-  const form = await c.req.parseBody();
-  const appId = typeof form.app_id === 'string' ? form.app_id : '';
-  const credentialId = typeof form.credential_id === 'string' ? form.credential_id : '';
-  const csrf = typeof form.csrf === 'string' ? form.csrf : readCookie(c.req.header('Cookie'), CSRF_COOKIE);
-
-  const apps = loadApps(c.env);
-  if (!apps.ok || !apps.byId.has(appId)) {
-    return c.text('Bad request', 400);
-  }
-  const app = apps.byId.get(appId)!;
-  const mode = app.sso_mode ?? 'isolated';
-  const secret = sessionSecret(c.env);
-  const sess = readSessionCookie(c.req.header('Cookie'), appId, mode);
-  const session = secret ? await verifySessionToken(sess, secret, mode === 'isolated' ? appId : undefined) : null;
-  if (!session || !csrf) {
-    return c.text('Unauthorized', 401);
-  }
-  const expectedHash = await hashCsrf(csrf, session.sessionId);
-  if (!(await verifyCsrf(csrf, session.sessionId, expectedHash))) {
-    return c.text('Invalid CSRF', 403);
-  }
-
   const db = requireAuthDb(c.env);
-  await deleteCredential(db, session.userId, credentialId);
-  return c.redirect(`/passkeys?app_id=${encodeURIComponent(appId)}`, 303);
+  const ok = await deleteCredential(db, auth.userId, String(auth.body.credential_id || ''));
+  return c.json({ success: ok }, ok ? 200 : 404);
 });
-
-// Silence unused import warning for renderConsentPage in case of future enroll UI
-void renderConsentPage;

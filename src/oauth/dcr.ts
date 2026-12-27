@@ -211,36 +211,91 @@ export async function registerClient(
   };
 }
 
+/** Predicate selecting unused clients that have no live child rows. */
+const UNUSED_CLIENT_WHERE = `
+  (
+    (last_used_at IS NULL AND created_at < ?)
+    OR (last_used_at IS NOT NULL AND last_used_at < ?)
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM auth_requests ar
+    WHERE ar.client_id = oauth_clients.client_id AND ar.expires_at > ?
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM auth_codes ac
+    WHERE ac.client_id = oauth_clients.client_id AND ac.expires_at > ? AND ac.used_at IS NULL
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM refresh_families rf
+    WHERE rf.client_id = oauth_clients.client_id
+      AND rf.revoked_at IS NULL
+      AND rf.absolute_expires_at > ?
+  )
+`;
+
 /**
  * Race-safe 30-day unused-client cleanup:
- * DELETE ... WHERE NOT EXISTS (...) against unexpired auth_requests, auth_codes,
- * and live refresh_families.
+ * Delete expired/revoked child rows first, then DELETE clients with NOT EXISTS
+ * guards against any live/unexpired children so active clients are never touched.
+ * Migration FKs also use ON DELETE CASCADE as a safety net.
  */
 export async function cleanupUnusedClients(db: D1Database, now = Date.now()): Promise<number> {
   const cutoff = now - 30 * 24 * 60 * 60 * 1000;
-  const result = await db
+  const binds = [cutoff, cutoff, now, now, now] as const;
+
+  // Purge child rows that would otherwise block client deletion under FK constraints
+  // (revoked/expired families, expired requests/codes, leftover consents).
+  await db
     .prepare(
-      `DELETE FROM oauth_clients
-       WHERE (
-         (last_used_at IS NULL AND created_at < ?)
-         OR (last_used_at IS NOT NULL AND last_used_at < ?)
-       )
-       AND NOT EXISTS (
-         SELECT 1 FROM auth_requests ar
-         WHERE ar.client_id = oauth_clients.client_id AND ar.expires_at > ?
-       )
-       AND NOT EXISTS (
-         SELECT 1 FROM auth_codes ac
-         WHERE ac.client_id = oauth_clients.client_id AND ac.expires_at > ? AND ac.used_at IS NULL
-       )
-       AND NOT EXISTS (
-         SELECT 1 FROM refresh_families rf
-         WHERE rf.client_id = oauth_clients.client_id
-           AND rf.revoked_at IS NULL
-           AND rf.absolute_expires_at > ?
+      `DELETE FROM refresh_tokens WHERE family_id IN (
+         SELECT rf.family_id FROM refresh_families rf
+         WHERE rf.client_id IN (
+           SELECT client_id FROM oauth_clients WHERE ${UNUSED_CLIENT_WHERE}
+         )
        )`
     )
-    .bind(cutoff, cutoff, now, now, now)
+    .bind(...binds)
+    .run();
+
+  await db
+    .prepare(
+      `DELETE FROM refresh_families WHERE client_id IN (
+         SELECT client_id FROM oauth_clients WHERE ${UNUSED_CLIENT_WHERE}
+       )`
+    )
+    .bind(...binds)
+    .run();
+
+  await db
+    .prepare(
+      `DELETE FROM auth_codes WHERE client_id IN (
+         SELECT client_id FROM oauth_clients WHERE ${UNUSED_CLIENT_WHERE}
+       )`
+    )
+    .bind(...binds)
+    .run();
+
+  await db
+    .prepare(
+      `DELETE FROM auth_requests WHERE client_id IN (
+         SELECT client_id FROM oauth_clients WHERE ${UNUSED_CLIENT_WHERE}
+       )`
+    )
+    .bind(...binds)
+    .run();
+
+  await db
+    .prepare(
+      `DELETE FROM consents WHERE client_id IN (
+         SELECT client_id FROM oauth_clients WHERE ${UNUSED_CLIENT_WHERE}
+       )`
+    )
+    .bind(...binds)
+    .run();
+
+  const result = await db
+    .prepare(`DELETE FROM oauth_clients WHERE ${UNUSED_CLIENT_WHERE}`)
+    .bind(...binds)
     .run();
   return (result.meta as { changes?: number } | undefined)?.changes ?? 0;
 }

@@ -21,6 +21,14 @@ export interface SigningKeyMaterial {
   kid: string;
 }
 
+/** Module cache so JWKS + token issuance reuse one extractable CryptoKey. */
+let signingKeyCache: { pem: string; material: SigningKeyMaterial } | null = null;
+
+/** Test helper — clear the signing-key cache between cases. */
+export function clearSigningKeyCache(): void {
+  signingKeyCache = null;
+}
+
 function asPublicJwk(jwk: JWK, kid: string): PublicSigJwk {
   return {
     kty: jwk.kty!,
@@ -35,6 +43,10 @@ function asPublicJwk(jwk: JWK, kid: string): PublicSigJwk {
 
 /**
  * Load the current signing key from OAUTH_SIGNING_KEY (PKCS#8 PEM).
+ *
+ * Under Web Crypto (Cloudflare Workers), jose defaults `extractable: false`,
+ * which makes the subsequent `exportJWK` throw. Always import extractable so
+ * we can derive the public JWK components for JWKS.
  */
 export async function loadSigningKey(env: Env): Promise<SigningKeyMaterial> {
   const pem = env.OAUTH_SIGNING_KEY?.trim();
@@ -42,9 +54,13 @@ export async function loadSigningKey(env: Env): Promise<SigningKeyMaterial> {
     throw new Error('OAUTH_SIGNING_KEY not configured');
   }
 
-  const privateKey = await importPKCS8(pem, 'ES256');
+  if (signingKeyCache?.pem === pem) {
+    return signingKeyCache.material;
+  }
+
+  const privateKey = await importPKCS8(pem, 'ES256', { extractable: true });
   const fullJwk = await exportJWK(privateKey);
-  // Derive public components only
+  // Derive public components only — never publish `d`.
   const publicOnly: JWK = {
     kty: fullJwk.kty,
     crv: fullJwk.crv,
@@ -57,11 +73,13 @@ export async function loadSigningKey(env: Env): Promise<SigningKeyMaterial> {
     kid = await calculateJwkThumbprint(publicOnly, 'sha256');
   }
 
-  return {
+  const material: SigningKeyMaterial = {
     privateKey,
     publicJwk: asPublicJwk(publicOnly, kid),
     kid
   };
+  signingKeyCache = { pem, material };
+  return material;
 }
 
 /**

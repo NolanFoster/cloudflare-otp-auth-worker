@@ -99,6 +99,8 @@ export class MemoryD1Database {
   constructor(sqlite?: Database.Database) {
     this.sqlite = sqlite ?? new Database(':memory:');
     this.sqlite.pragma('journal_mode = WAL');
+    // Enforce FK constraints like Cloudflare D1 (SQLite defaults to OFF).
+    this.sqlite.pragma('foreign_keys = ON');
   }
 
   prepare(query: string): D1PreparedStatement {

@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS auth_requests (
   csrf_hash TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
-  FOREIGN KEY (client_id) REFERENCES oauth_clients(client_id)
+  FOREIGN KEY (client_id) REFERENCES oauth_clients(client_id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_auth_requests_expires ON auth_requests(expires_at);
@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS auth_codes (
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
   used_at INTEGER,
-  FOREIGN KEY (client_id) REFERENCES oauth_clients(client_id)
+  FOREIGN KEY (client_id) REFERENCES oauth_clients(client_id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_auth_codes_expires ON auth_codes(expires_at);
@@ -69,7 +69,7 @@ CREATE TABLE IF NOT EXISTS refresh_families (
   absolute_expires_at INTEGER NOT NULL,
   created_at INTEGER NOT NULL,
   revoked_at INTEGER,
-  FOREIGN KEY (client_id) REFERENCES oauth_clients(client_id)
+  FOREIGN KEY (client_id) REFERENCES oauth_clients(client_id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_refresh_families_client ON refresh_families(client_id);
@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
   rotated_at INTEGER,
   successor_ciphertext TEXT,
   successor_iv TEXT,
-  FOREIGN KEY (family_id) REFERENCES refresh_families(family_id)
+  FOREIGN KEY (family_id) REFERENCES refresh_families(family_id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_family ON refresh_tokens(family_id);
@@ -97,7 +97,8 @@ CREATE TABLE IF NOT EXISTS consents (
   app_id TEXT NOT NULL,
   scope TEXT NOT NULL,
   granted_at INTEGER NOT NULL,
-  PRIMARY KEY (user_id, client_id, app_id)
+  PRIMARY KEY (user_id, client_id, app_id),
+  FOREIGN KEY (client_id) REFERENCES oauth_clients(client_id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS oauth_otp (
