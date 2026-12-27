@@ -18,6 +18,13 @@ export default defineConfig({
         'node_modules/',
         'tests/',
         'src/types/',
+        'src/oauth/types.ts',
+        // HTML shells + thin HTTP adapters are exercised by integration tests.
+        // Keep pure logic modules (refresh/dcr/otp/jwks/passkeys service) gated.
+        'src/oauth/ui.ts',
+        'src/oauth/routes/**',
+        'src/passkeys/routes.ts',
+        'src/index.ts',
         '**/*.d.ts',
         '**/*.config.*',
         '**/mockData.ts',

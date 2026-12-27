@@ -4,6 +4,15 @@ import { logger } from 'hono/logger';
 import { Env } from './types/env';
 import { storeOTP, verifyOTPForEmail, hasOTP, deleteOTP, getOTPStats } from './utils/otp-manager';
 import { EmailService } from './services/email-service';
+import { wellKnownRoutes } from './oauth/routes/well-known';
+import { registerRoutes } from './oauth/routes/register';
+import { authorizeRoutes } from './oauth/routes/authorize';
+import { tokenRoutes } from './oauth/routes/token';
+import { revokeRoutes } from './oauth/routes/revoke';
+import { brandingRoutes } from './oauth/routes/branding';
+import { passkeyRoutes } from './passkeys/routes';
+import { runScheduledCleanup } from './oauth/cleanup';
+import { passkeysEnabled } from './oauth/config';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -17,6 +26,15 @@ app.use('*', (c, next) => {
   })(c, next);
 });
 
+// OAuth 2.1 Authorization Server routes
+app.route('/', wellKnownRoutes);
+app.route('/', registerRoutes);
+app.route('/', authorizeRoutes);
+app.route('/', tokenRoutes);
+app.route('/', revokeRoutes);
+app.route('/', brandingRoutes);
+app.route('/', passkeyRoutes);
+
 // Health check endpoint
 app.get('/health', async (c) => {
   const env = c.env;
@@ -27,7 +45,10 @@ app.get('/health', async (c) => {
     services: {
       otp_kv: 'unknown',
       user_management: 'unknown',
-      email: 'unknown'
+      email: 'unknown',
+      auth_db: env.AUTH_DB ? 'unknown' : 'skipped',
+      oauth: env.OAUTH_SIGNING_KEY ? 'configured' : 'skipped',
+      passkeys: passkeysEnabled(env) ? 'enabled' : 'disabled'
     }
   };
 
@@ -45,6 +66,17 @@ app.get('/health', async (c) => {
     health.services.otp_kv = 'unhealthy';
     health.status = 'degraded';
     console.error('OTP_KV health check failed:', error);
+  }
+
+  if (env.AUTH_DB) {
+    try {
+      await env.AUTH_DB.prepare('SELECT 1 AS ok').first();
+      health.services.auth_db = 'healthy';
+    } catch (error) {
+      health.services.auth_db = 'unhealthy';
+      health.status = 'degraded';
+      console.error('AUTH_DB health check failed:', error);
+    }
   }
 
   const userMgmtUrl = env.USER_MANAGEMENT_WORKER_URL?.trim();
@@ -80,9 +112,12 @@ app.get('/health', async (c) => {
     console.error('Email binding configuration check failed:', error);
   }
 
-  // Determine overall health
-  const unhealthyServices = Object.values(health.services).filter(status => status === 'unhealthy');
-  if (unhealthyServices.length === Object.keys(health.services).length) {
+  // Determine overall health (ignore informational statuses like skipped/disabled/configured)
+  const checkable = Object.values(health.services).filter(
+    (status) => status === 'healthy' || status === 'unhealthy' || status === 'unknown'
+  );
+  const unhealthyServices = checkable.filter((status) => status === 'unhealthy');
+  if (checkable.length > 0 && unhealthyServices.length === checkable.length) {
     health.status = 'unhealthy';
   }
 
@@ -186,16 +221,20 @@ app.post('/otp/verify', async (c) => {
       let jwtToken = null;
       try {
         if (result.user_id) {
-          const { JWTService } = await import('./services/jwt-service');
-          const jwtService = new JWTService(c.env);
-          
-          // Create token with 7 day expiration
-          const tokenResult = await jwtService.createToken(result.user_id, email, 604800);
-          
-          if (tokenResult.success && tokenResult.token) {
-            jwtToken = tokenResult.token;
+          if (!c.env.JWT_SECRET || !c.env.JWT_AUDIENCE) {
+            console.error('JWT_SECRET/JWT_AUDIENCE not configured for legacy OTP JWT');
           } else {
-            console.error('Failed to generate JWT token:', tokenResult.error);
+            const { JWTService } = await import('./services/jwt-service');
+            const jwtService = new JWTService(c.env as Env & { JWT_SECRET: string; JWT_AUDIENCE: string });
+            
+            // Create token with 7 day expiration
+            const tokenResult = await jwtService.createToken(result.user_id, email, 604800);
+            
+            if (tokenResult.success && tokenResult.token) {
+              jwtToken = tokenResult.token;
+            } else {
+              console.error('Failed to generate JWT token:', tokenResult.error);
+            }
           }
         } else {
           console.error('No user_id returned from OTP verification');
@@ -301,10 +340,16 @@ app.post('/auth/refresh', async (c) => {
     }
 
     try {
+      if (!c.env.JWT_SECRET || !c.env.JWT_AUDIENCE) {
+        return c.json({
+          success: false,
+          message: 'Legacy JWT refresh is not configured'
+        }, 503);
+      }
       const { JWTService } = await import('./services/jwt-service');
-      const jwtService = new JWTService(c.env);
+      const jwtService = new JWTService(c.env as Env & { JWT_SECRET: string; JWT_AUDIENCE: string });
       
-      // Verify the existing token
+      // Verify the existing token (rejects typ: at+jwt and non-HS algs)
       const verifyResult = await jwtService.verifyToken(token);
       
       if (!verifyResult.success || !verifyResult.payload) {
@@ -368,8 +413,15 @@ app.post('/auth/validate', async (c) => {
     }
 
     try {
+      if (!c.env.JWT_SECRET || !c.env.JWT_AUDIENCE) {
+        return c.json({
+          success: false,
+          valid: false,
+          message: 'Legacy JWT validation is not configured'
+        });
+      }
       const { JWTService } = await import('./services/jwt-service');
-      const jwtService = new JWTService(c.env);
+      const jwtService = new JWTService(c.env as Env & { JWT_SECRET: string; JWT_AUDIENCE: string });
       
       const result = await jwtService.verifyToken(token);
       
@@ -408,7 +460,7 @@ app.post('/auth/validate', async (c) => {
   }
 });
 
-// Check OTP status
+// Check OTP status — KV only; cannot touch D1 oauth_otp
 app.get('/otp/status/:email', async (c) => {
   try {
     const email = c.req.param('email');
@@ -437,7 +489,7 @@ app.get('/otp/status/:email', async (c) => {
   }
 });
 
-// Delete OTP (admin/cleanup endpoint)
+// Delete OTP (admin/cleanup endpoint) — KV only; cannot touch D1 oauth_otp
 app.delete('/otp/:email', async (c) => {
   try {
     const email = c.req.param('email');
@@ -515,56 +567,88 @@ app.post('/email/send-verification', async (c) => {
 
 // Root endpoint
 app.get('/', (c) => {
+  const endpoints = [
+    {
+      path: '/health',
+      method: 'GET',
+      description: 'Health check endpoint'
+    },
+    {
+      path: '/otp/generate',
+      method: 'POST',
+      description: 'Generate and store OTP for email',
+      body: { email: 'string' }
+    },
+    {
+      path: '/otp/verify',
+      method: 'POST',
+      description: 'Verify OTP for email',
+      body: { email: 'string', otp: 'string' }
+    },
+    {
+      path: '/otp/status/:email',
+      method: 'GET',
+      description: 'Get OTP status for email'
+    },
+    {
+      path: '/otp/:email',
+      method: 'DELETE',
+      description: 'Delete OTP for email (admin endpoint)'
+    },
+    {
+      path: '/email/send-verification',
+      method: 'POST',
+      description: 'Send verification email manually',
+      body: { email: 'string', otp: 'string', expiryMinutes: 'number (optional)' }
+    },
+    {
+      path: '/auth/validate',
+      method: 'POST',
+      description: 'Validate JWT',
+      body: { token: 'string' }
+    },
+    {
+      path: '/auth/refresh',
+      method: 'POST',
+      description: 'Refresh JWT',
+      body: { token: 'string' }
+    },
+    {
+      path: '/.well-known/oauth-authorization-server',
+      method: 'GET',
+      description: 'RFC 8414 Authorization Server Metadata'
+    },
+    {
+      path: '/.well-known/jwks.json',
+      method: 'GET',
+      description: 'OAuth JWKS (ES256 public keys)'
+    },
+    {
+      path: '/register',
+      method: 'POST',
+      description: 'RFC 7591 Dynamic Client Registration'
+    },
+    {
+      path: '/authorize',
+      method: 'GET',
+      description: 'OAuth 2.1 authorization endpoint'
+    },
+    {
+      path: '/token',
+      method: 'POST',
+      description: 'OAuth 2.1 token endpoint'
+    },
+    {
+      path: '/revoke',
+      method: 'POST',
+      description: 'RFC 7009 token revocation'
+    }
+  ];
+
   return c.json({
     name: 'auth-worker',
     version: '1.0.0',
-    endpoints: [
-      {
-        path: '/health',
-        method: 'GET',
-        description: 'Health check endpoint'
-      },
-      {
-        path: '/otp/generate',
-        method: 'POST',
-        description: 'Generate and store OTP for email',
-        body: { email: 'string' }
-      },
-      {
-        path: '/otp/verify',
-        method: 'POST',
-        description: 'Verify OTP for email',
-        body: { email: 'string', otp: 'string' }
-      },
-      {
-        path: '/otp/status/:email',
-        method: 'GET',
-        description: 'Get OTP status for email'
-      },
-      {
-        path: '/otp/:email',
-        method: 'DELETE',
-        description: 'Delete OTP for email (admin endpoint)'
-      },
-      {
-        path: '/email/send-verification',
-        method: 'POST',
-        description: 'Send verification email manually',
-        body: { email: 'string', otp: 'string', expiryMinutes: 'number (optional)' }
-      },
-      {
-        path: '/auth/validate',
-        method: 'POST',
-        description: 'Validate JWT',
-        body: { token: 'string' }
-      },
-      {
-        path: '/auth/refresh',
-        method: 'POST',
-        description: 'Refresh JWT',
-        body: { token: 'string' }
-      }
-    ]
+    endpoints
   });
 });
 
@@ -585,4 +669,22 @@ app.onError((err, c) => {
   }, 500);
 });
 
-export default app;
+async function scheduled(
+  _event: ScheduledEvent,
+  env: Env,
+  _ctx: ExecutionContext
+): Promise<void> {
+  if (!env.AUTH_DB) {
+    console.warn('Scheduled cleanup skipped: AUTH_DB not bound');
+    return;
+  }
+  const result = await runScheduledCleanup(env.AUTH_DB);
+  console.log('OAuth scheduled cleanup', result);
+}
+
+export { app };
+
+export default {
+  fetch: (request: Request, env: Env, ctx?: ExecutionContext) => app.fetch(request, env, ctx),
+  scheduled
+};

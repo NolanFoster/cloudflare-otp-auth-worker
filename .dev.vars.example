@@ -1,3 +1,20 @@
 # Copy to .dev.vars for local `wrangler dev` (do not commit .dev.vars).
 
+# Legacy OTP/JWT endpoints (optional if you only use the OAuth AS):
 JWT_SECRET=replace-with-openssl-rand-hex-32
+
+# OAuth AS (required for /authorize, /token, JWKS):
+# Generate: openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256
+OAUTH_SIGNING_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"
+# OAUTH_SIGNING_KID=optional-kid
+OAUTH_RETRY_KEY=replace-with-openssl-rand-hex-32
+# OAUTH_SESSION_SECRET=replace-with-openssl-rand-hex-32
+
+# Optional key rollover publishing:
+# OAUTH_NEXT_PUBLIC_JWK={"kty":"EC","crv":"P-256","x":"...","y":"...","kid":"next"}
+# OAUTH_EXTRA_PUBLIC_JWKS=[{"kty":"EC","crv":"P-256","x":"...","y":"...","kid":"prev"}]
+
+# Passkeys:
+# PASSKEYS_ENABLED=true
+# RP_ID=auth.example.com
+# RP_ORIGINS=http://127.0.0.1:8787,https://auth.example.com
