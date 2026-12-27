@@ -3,7 +3,7 @@
  * Follows security best practices for JWT implementation
  */
 
-import { SignJWT, jwtVerify, decodeJwt } from 'jose';
+import { SignJWT, jwtVerify, decodeJwt, decodeProtectedHeader } from 'jose';
 import { Env } from '../types/env';
 
 export interface CustomJWTPayload {
@@ -51,7 +51,7 @@ export class JWTService {
     }
 
     this.secret = new TextEncoder().encode(env.JWT_SECRET);
-    this.issuer = env.JWT_ISSUER.trim();
+    this.issuer = env.JWT_ISSUER.trim(); // preserve caller trimming for legacy HS tokens
     this.audience = env.JWT_AUDIENCE.trim();
 
     const configuredAlg = env.JWT_SIGNING_ALG?.trim().toUpperCase();
@@ -123,6 +123,33 @@ export class JWTService {
    */
   async verifyToken(token: string): Promise<JWTResult> {
     try {
+      // Legacy isolation: reject OAuth access tokens (typ: at+jwt) and any
+      // algorithm other than HS256/HS512 (e.g. ES256).
+      let header: ReturnType<typeof decodeProtectedHeader>;
+      try {
+        header = decodeProtectedHeader(token);
+      } catch {
+        return {
+          success: false,
+          error: 'Invalid or expired authentication token'
+        };
+      }
+
+      if (header.typ === 'at+jwt') {
+        return {
+          success: false,
+          error: 'Invalid or expired authentication token'
+        };
+      }
+
+      const alg = header.alg;
+      if (alg !== 'HS256' && alg !== 'HS512') {
+        return {
+          success: false,
+          error: 'Invalid or expired authentication token'
+        };
+      }
+
       const { payload } = await jwtVerify(token, this.secret, {
         issuer: this.issuer,
         audience: this.audience,
