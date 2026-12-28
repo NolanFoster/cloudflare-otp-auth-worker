@@ -15,7 +15,7 @@ export function securityHeaders(opts: {
     `script-src 'nonce-${opts.nonce}'`,
     `style-src 'nonce-${opts.nonce}'`,
     "img-src 'self' data: https:",
-    "font-src 'none'",
+    "font-src 'self'",
     "connect-src 'self'",
     "base-uri 'none'",
     "frame-ancestors 'none'",
@@ -112,7 +112,9 @@ function layout(opts: {
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>${escapeHtml(opts.title)} — ${name}</title>
+<link rel="preload" href="/assets/geist-1.woff2" as="font" type="font/woff2" crossorigin/>
 <style nonce="${opts.nonce}">
+@font-face { font-family: Geist; src: url(/assets/geist-1.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
 :root { color-scheme: light dark; --tint: ${tint.glass}; --accent: ${tint.onLight}; --wash: ${tint.washLight};
   --bg: #eaf0f4; --cool: #cbdaf6; --warm: #f4e6d2; --ink: #11161a; --muted: #434e58; --line: rgb(255 255 255 / .75); --rule: rgb(25 45 70 / .16); --edge: #66717c;
   --paper: rgb(255 255 255 / .7); --clear: rgb(255 255 255 / .42); --hover: rgb(255 255 255 / .72); --well: rgb(255 255 255 / .6); --track: rgb(25 45 70 / .14); --drop: rgb(20 40 70 / .15); --danger: #a51f14;
@@ -129,7 +131,7 @@ function layout(opts: {
 [hidden] { display: none !important; }
 html { background: var(--bg); }
 body { margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 24px 16px;
-  color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-tap-highlight-color: transparent; }
+  color: var(--ink); font: 16px/1.5 Geist, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-tap-highlight-color: transparent; }
 /* The colour the glass looks through. A fixed layer, because iOS ignores background-attachment. */
 body::before { content: ""; position: fixed; inset: 0; z-index: -1;
   background: radial-gradient(70vmax 60vmax at 10% 0%, var(--wash), transparent), radial-gradient(60vmax 55vmax at 100% 30%, var(--cool), transparent), radial-gradient(55vmax 50vmax at 30% 100%, var(--warm), transparent); }

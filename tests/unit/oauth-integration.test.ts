@@ -72,6 +72,14 @@ describe('OAuth HTTP integration', () => {
     expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
   });
 
+  it('serves the sign-in font, cacheable for good', async () => {
+    const res = await app.fetch(new Request('http://localhost/assets/geist-1.woff2'), env);
+    expect(res.headers.get('content-type')).toBe('font/woff2');
+    expect(res.headers.get('cache-control')).toContain('immutable');
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    expect(new TextDecoder().decode(bytes.slice(0, 4))).toBe('wOF2');
+  });
+
   it('registers client and completes code+PKCE token exchange with refresh rotation', async () => {
     const reg = await app.fetch(
       new Request('http://localhost/register', {
