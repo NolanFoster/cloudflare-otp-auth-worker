@@ -24,6 +24,7 @@ import {
   verifyCsrf
 } from '../csrf';
 import { touchClientLastUsed } from '../dcr';
+import { decideDevice, userCodeFor } from '../device';
 import { buildBrandedOtpEmail, resolveFromEmail } from '../email-branding';
 import { redirectWithCode, redirectWithError } from '../errors';
 import { storeOAuthOtp, verifyOAuthOtp } from '../oauth-otp';
@@ -48,6 +49,7 @@ import {
   htmlResponse,
   newNonce,
   renderConsentPage,
+  renderDeviceResultPage,
   renderLoginPage,
   renderOtpPage
 } from '../ui';
@@ -143,6 +145,102 @@ function validateAppLogo(app: AppConfig, env: Env): AppConfig {
     return { ...app, logo_url: undefined };
   }
   return app;
+}
+
+/** Stores the request and shows the first page: permissions if signed in, else sign-in. */
+async function beginSignIn(
+  c: { req: { header: (n: string) => string | undefined }; env: Env },
+  db: D1Database,
+  p: {
+    app: AppConfig;
+    client: OAuthClientRow;
+    /** Empty for a device, as is codeChallenge. */
+    redirectUri: string;
+    state: string | null;
+    codeChallenge: string;
+    scopes: string[];
+    resource: string;
+    device?: { hash: string; userCode: string };
+  }
+): Promise<Response> {
+  const { app, client } = p;
+  const now = Date.now();
+  const authRequestId = randomBase64Url(18);
+  const csrf = newCsrfToken();
+  const csrfHash = await hashCsrf(csrf, authRequestId);
+
+  await db
+    .prepare(
+      `INSERT INTO auth_requests
+        (id, client_id, app_id, redirect_uri, state, code_challenge, code_challenge_method,
+         scope, resource, user_id, email, step, csrf_hash, created_at, expires_at, device_code_hash)
+       VALUES (?, ?, ?, ?, ?, ?, 'S256', ?, ?, NULL, NULL, 'login', ?, ?, ?, ?)`
+    )
+    .bind(
+      authRequestId,
+      client.client_id,
+      app.app_id,
+      p.redirectUri,
+      p.state,
+      p.codeChallenge,
+      p.scopes.join(' '),
+      p.resource,
+      csrfHash,
+      now,
+      now + AUTH_REQUEST_TTL_MS,
+      p.device?.hash ?? null
+    )
+    .run();
+
+  await touchClientLastUsed(db, client.client_id, now);
+
+  // Existing isolated session?
+  const secret = sessionSecret(c.env);
+  const mode = app.sso_mode ?? 'isolated';
+  const sessCookie = readSessionCookie(c.req.header('Cookie'), app.app_id, mode);
+  const session = secret
+    ? await verifySessionToken(sessCookie, secret, mode === 'isolated' ? app.app_id : undefined)
+    : null;
+
+  const nonce = newNonce();
+  const headers = new Headers();
+  headers.append('Set-Cookie', csrfCookieHeader(csrf));
+
+  if (session && session.userId) {
+    await db
+      .prepare(
+        `UPDATE auth_requests SET user_id = ?, email = ?, step = 'consent' WHERE id = ?`
+      )
+      .bind(session.userId, session.email, authRequestId)
+      .run();
+
+    const page = renderConsentPage({
+      app,
+      authRequestId,
+      csrfToken: csrf,
+      nonce,
+      clientName: client.client_name || 'Application',
+      scopes: p.scopes,
+      redirectUri: p.redirectUri,
+      deviceUserCode: p.device?.userCode
+    });
+    for (const [k, v] of Object.entries(page.headers)) {
+      headers.set(k, v as string);
+    }
+    return new Response(page.html, { status: 200, headers });
+  }
+
+  const page = renderLoginPage({
+    app,
+    authRequestId,
+    csrfToken: csrf,
+    nonce,
+    passkeysEnabled: passkeysEnabled(c.env)
+  });
+  for (const [k, v] of Object.entries(page.headers)) {
+    headers.set(k, v as string);
+  }
+  return new Response(page.html, { status: 200, headers });
 }
 
 /**
@@ -285,81 +383,15 @@ authorizeRoutes.get('/authorize', async (c) => {
       pendingScopes = [...app.default_scopes];
     }
 
-    const now = Date.now();
-    const authRequestId = randomBase64Url(18);
-    const csrf = newCsrfToken();
-    const csrfHash = await hashCsrf(csrf, authRequestId);
-
-    await db
-      .prepare(
-        `INSERT INTO auth_requests
-          (id, client_id, app_id, redirect_uri, state, code_challenge, code_challenge_method,
-           scope, resource, user_id, email, step, csrf_hash, created_at, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'S256', ?, ?, NULL, NULL, 'login', ?, ?, ?)`
-      )
-      .bind(
-        authRequestId,
-        clientId,
-        app.app_id,
-        redirectUri,
-        state,
-        codeChallenge,
-        pendingScopes.join(' '),
-        resource,
-        csrfHash,
-        now,
-        now + AUTH_REQUEST_TTL_MS
-      )
-      .run();
-
-    await touchClientLastUsed(db, clientId, now);
-
-    // Existing isolated session?
-    const secret = sessionSecret(c.env);
-    const mode = app.sso_mode ?? 'isolated';
-    const sessCookie = readSessionCookie(c.req.header('Cookie'), app.app_id, mode);
-    const session = secret
-      ? await verifySessionToken(sessCookie, secret, mode === 'isolated' ? app.app_id : undefined)
-      : null;
-
-    const nonce = newNonce();
-    const headers = new Headers();
-    headers.append('Set-Cookie', csrfCookieHeader(csrf));
-
-    if (session && session.userId) {
-      await db
-        .prepare(
-          `UPDATE auth_requests SET user_id = ?, email = ?, step = 'consent' WHERE id = ?`
-        )
-        .bind(session.userId, session.email, authRequestId)
-        .run();
-
-      const page = renderConsentPage({
-        app,
-        authRequestId,
-        csrfToken: csrf,
-        nonce,
-        clientName: client.client_name || 'Application',
-        scopes: pendingScopes,
-        redirectUri
-      });
-      for (const [k, v] of Object.entries(page.headers)) {
-        headers.set(k, v as string);
-      }
-      return new Response(page.html, { status: 200, headers });
-    }
-
-    const page = renderLoginPage({
+    return await beginSignIn(c, db, {
       app,
-      authRequestId,
-      csrfToken: csrf,
-      nonce,
-      passkeysEnabled: passkeysEnabled(c.env)
+      client,
+      redirectUri,
+      state,
+      codeChallenge,
+      scopes: pendingScopes,
+      resource
     });
-    for (const [k, v] of Object.entries(page.headers)) {
-      headers.set(k, v as string);
-    }
-    return new Response(page.html, { status: 200, headers });
   } catch (err) {
     console.error('authorize GET error', err);
     return c.text('Internal Server Error', 500);
@@ -546,7 +578,8 @@ authorizeRoutes.post('/authorize/otp', async (c) => {
       nonce,
       clientName: client?.client_name || 'Application',
       scopes: authRequest.scope.split(/\s+/).filter(Boolean),
-      redirectUri: authRequest.redirect_uri
+      redirectUri: authRequest.redirect_uri,
+      deviceUserCode: await userCodeFor(db, authRequest)
     });
     for (const [k, v] of Object.entries(page.headers)) {
       headers.set(k, v as string);
@@ -561,6 +594,26 @@ authorizeRoutes.post('/authorize/otp', async (c) => {
     return c.text('Internal Server Error', 500);
   }
 });
+
+/** Last page of a device sign-in. The browser has nowhere to go back to. */
+async function deviceResult(
+  c: { env: Env },
+  db: D1Database,
+  authRequest: AuthRequestRow,
+  result: 'approved' | 'denied' | 'expired'
+): Promise<Response> {
+  const apps = loadApps(c.env);
+  const app = apps.ok ? apps.byId.get(authRequest.app_id) : undefined;
+  if (!app) return new Response('Misconfigured', { status: 500 });
+  const client = await loadClient(db, authRequest.client_id);
+  const page = renderDeviceResultPage({
+    app: validateAppLogo(app, c.env),
+    nonce: newNonce(),
+    clientName: client?.client_name || 'Application',
+    result
+  });
+  return htmlResponse(page.html, page.headers, result === 'expired' ? 400 : 200);
+}
 
 authorizeRoutes.post('/authorize/consent', async (c) => {
   try {
@@ -582,6 +635,10 @@ authorizeRoutes.post('/authorize/consent', async (c) => {
     }
 
     if (decision !== 'approve') {
+      if (authRequest.device_code_hash) {
+        await decideDevice(db, authRequest.device_code_hash, 'denied');
+        return deviceResult(c, db, authRequest, 'denied');
+      }
       return redirectWithError(authRequest.redirect_uri, {
         error: 'access_denied',
         error_description: 'The user denied the request',
@@ -611,9 +668,18 @@ authorizeRoutes.post('/authorize/consent', async (c) => {
         clientName: client?.client_name || 'Application',
         scopes: requested,
         redirectUri: authRequest.redirect_uri,
+        deviceUserCode: await userCodeFor(db, authRequest),
         error: 'Select at least one permission, or choose Deny.'
       });
       return htmlResponse(page.html, page.headers, 400);
+    }
+
+    if (authRequest.device_code_hash) {
+      const recorded = await decideDevice(db, authRequest.device_code_hash, {
+        userId: authRequest.user_id,
+        scope: approved.join(' ')
+      });
+      if (!recorded) return deviceResult(c, db, authRequest, 'expired');
     }
 
     await db
@@ -630,6 +696,8 @@ authorizeRoutes.post('/authorize/consent', async (c) => {
         Date.now()
       )
       .run();
+
+    if (authRequest.device_code_hash) return deviceResult(c, db, authRequest, 'approved');
 
     const code = randomBase64Url(32);
     const codeHash = await sha256Hex(code);
@@ -707,7 +775,8 @@ authorizeRoutes.get('/authorize/continue', async (c) => {
         nonce,
         clientName: client?.client_name || 'Application',
         scopes: authRequest.scope.split(/\s+/).filter(Boolean),
-        redirectUri: authRequest.redirect_uri
+        redirectUri: authRequest.redirect_uri,
+        deviceUserCode: await userCodeFor(db, authRequest)
       });
       return htmlResponse(page.html, page.headers);
     }
@@ -729,4 +798,4 @@ authorizeRoutes.get('/authorize/continue', async (c) => {
 });
 
 // Re-export helpers for passkeys module
-export { assertCsrf, loadAuthRequest, sendBrandedOtp, validateAppLogo, hashEmail };
+export { assertCsrf, beginSignIn, loadAuthRequest, loadClient, sendBrandedOtp, validateAppLogo, hashEmail };

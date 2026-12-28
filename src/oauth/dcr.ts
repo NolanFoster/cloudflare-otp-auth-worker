@@ -3,6 +3,7 @@
  */
 
 import { randomBase64Url, sha256Hex } from './base64';
+import { DEVICE_GRANT } from './device';
 import { validateRedirectUriList } from './redirect';
 
 const MAX_CLIENT_NAME = 100;
@@ -80,7 +81,15 @@ export async function registerClient(
     };
   }
 
-  const redirects = validateRedirectUriList(body.redirect_uris);
+  // A client that only uses device codes never receives a redirect.
+  const asked = Array.isArray(body.grant_types) ? body.grant_types : [];
+  const usesDevice = asked.includes(DEVICE_GRANT);
+  const noRedirects =
+    body.redirect_uris == null || (Array.isArray(body.redirect_uris) && body.redirect_uris.length === 0);
+  const deviceOnly = usesDevice && noRedirects && !asked.includes('authorization_code');
+  const redirects = deviceOnly
+    ? { ok: true as const, uris: [] as string[] }
+    : validateRedirectUriList(body.redirect_uris);
   if (!redirects.ok || !redirects.uris) {
     return {
       ok: false,
@@ -123,8 +132,12 @@ export async function registerClient(
   }
   // NEVER server-fetch DCR URLs and NEVER render DCR logo_uri.
 
-  const grantTypes = ['authorization_code', 'refresh_token'];
-  const responseTypes = ['code'];
+  const grantTypes = [
+    ...(deviceOnly ? [] : ['authorization_code']),
+    'refresh_token',
+    ...(usesDevice ? [DEVICE_GRANT] : [])
+  ];
+  const responseTypes = deviceOnly ? [] : ['code'];
 
   const ipHash = await sha256Hex(opts.ip || 'unknown');
 
@@ -231,6 +244,10 @@ const UNUSED_CLIENT_WHERE = `
     WHERE ac.client_id = oauth_clients.client_id AND ac.expires_at > ? AND ac.used_at IS NULL
   )
   AND NOT EXISTS (
+    SELECT 1 FROM device_codes dc
+    WHERE dc.client_id = oauth_clients.client_id AND dc.expires_at > ?
+  )
+  AND NOT EXISTS (
     SELECT 1 FROM refresh_families rf
     WHERE rf.client_id = oauth_clients.client_id
       AND rf.revoked_at IS NULL
@@ -246,7 +263,7 @@ const UNUSED_CLIENT_WHERE = `
  */
 export async function cleanupUnusedClients(db: D1Database, now = Date.now()): Promise<number> {
   const cutoff = now - 30 * 24 * 60 * 60 * 1000;
-  const binds = [cutoff, cutoff, now, now, now] as const;
+  const binds = [cutoff, cutoff, now, now, now, now] as const;
 
   // Purge child rows that would otherwise block client deletion under FK constraints
   // (revoked/expired families, expired requests/codes, leftover consents).
@@ -283,6 +300,15 @@ export async function cleanupUnusedClients(db: D1Database, now = Date.now()): Pr
   await db
     .prepare(
       `DELETE FROM auth_requests WHERE client_id IN (
+         SELECT client_id FROM oauth_clients WHERE ${UNUSED_CLIENT_WHERE}
+       )`
+    )
+    .bind(...binds)
+    .run();
+
+  await db
+    .prepare(
+      `DELETE FROM device_codes WHERE client_id IN (
          SELECT client_id FROM oauth_clients WHERE ${UNUSED_CLIENT_WHERE}
        )`
     )

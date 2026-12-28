@@ -23,7 +23,8 @@ Uses [KV](https://developers.cloudflare.com/kv/) for legacy OTP state, [D1](http
 - `GET /.well-known/jwks.json` — ES256 public keys (`Cache-Control: public, max-age=300`)
 - `POST /register` — RFC 7591 public-client DCR
 - `GET/POST /authorize` — branded login/consent with PKCE S256
-- `POST /token` — authorization_code + refresh_token (rotation, replay protection)
+- `POST /device_authorization`, `GET/POST /device` — RFC 8628 device codes, for clients that cannot receive a redirect
+- `POST /token` — authorization_code + refresh_token + device_code (rotation, replay protection)
 - `POST /revoke` — RFC 7009 (refresh family revocation)
 - Per-app branding via `APPS_CONFIG` (logo SVG/URL, accent, email templates)
 - Optional WebAuthn passkeys when `PASSKEYS_ENABLED=true`
@@ -73,6 +74,27 @@ curl -s https://auth.example.com/register \
   -H 'content-type: application/json' \
   -d '{"redirect_uris":["http://127.0.0.1:54321/callback"],"token_endpoint_auth_method":"none","client_name":"Local MCP"}'
 ```
+
+### Clients without a browser redirect
+
+Headless agents can use a device code. Register without a redirect, then ask for a code:
+
+```bash
+curl -s https://auth.example.com/register -H 'content-type: application/json' \
+  -d '{"client_name":"My agent","grant_types":["urn:ietf:params:oauth:grant-type:device_code","refresh_token"]}'
+
+curl -s https://auth.example.com/device_authorization \
+  -d client_id=CLIENT_ID --data-urlencode resource=https://mcp.example.com/mcp
+```
+
+Show the user `verification_uri_complete` and `user_code`. While they approve, poll every 5 seconds until the answer is no longer `authorization_pending`:
+
+```bash
+curl -s https://auth.example.com/token -d client_id=CLIENT_ID -d device_code=DEVICE_CODE \
+  --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:device_code
+```
+
+Codes last 10 minutes and work once. Tokens are refreshed as in any other sign-in. When upgrading, apply `migrations/0002_device_codes.sql` before deploying.
 
 ## Configuration
 

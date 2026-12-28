@@ -48,6 +48,24 @@ export interface AuthRequestRow {
   csrf_hash: string;
   created_at: number;
   expires_at: number;
+  /** Set when this sign-in approves a device; redirect_uri is then empty. */
+  device_code_hash: string | null;
+}
+
+export interface DeviceCodeRow {
+  device_code_hash: string;
+  user_code: string;
+  client_id: string;
+  app_id: string;
+  scope: string;
+  resource: string;
+  status: 'pending' | 'approved' | 'denied' | 'used';
+  user_id: string | null;
+  issued_family_id: string | null;
+  last_polled_at: number | null;
+  created_ip_hash: string;
+  created_at: number;
+  expires_at: number;
 }
 
 export interface AuthCodeRow {

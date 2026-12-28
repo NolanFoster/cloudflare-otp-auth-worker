@@ -31,9 +31,11 @@ export function securityHeaders(opts: {
   };
 }
 
-function logoImg(app: AppConfig, basePath: string): string {
+type Brand = Pick<AppConfig, 'name' | 'accent_color' | 'support_email'> & Partial<AppConfig>;
+
+function logoImg(app: Brand, basePath: string): string {
   if (app.logo_svg) {
-    return `<img class="logo" src="${escapeHtml(basePath)}/branding/${escapeHtml(app.app_id)}/logo.svg" alt="" width="64" height="64" />`;
+    return `<img class="logo" src="${escapeHtml(basePath)}/branding/${escapeHtml(app.app_id ?? '')}/logo.svg" alt="" width="64" height="64" />`;
   }
   if (app.logo_url) {
     return `<img class="logo" src="${escapeHtml(app.logo_url)}" alt="" width="64" height="64" />`;
@@ -92,7 +94,7 @@ export function accentTints(hex: string) {
 }
 
 function layout(opts: {
-  app: AppConfig;
+  app: Brand;
   nonce: string;
   title: string;
   body: string;
@@ -131,7 +133,7 @@ label { display: block; font-size: .9375rem; font-weight: 500; margin-bottom: 8p
 input[type=email], input[type=text] { width: 100%; min-height: 50px; padding: 12px 16px; margin-bottom: 18px; font: inherit; letter-spacing: inherit; color: inherit;
   background: var(--card); border: 1px solid var(--edge); border-radius: 12px; }
 input[type=email]:focus, input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
-#otp { min-height: 58px; padding-inline: 16px 6px; font-size: 1.625rem; font-weight: 500; letter-spacing: .3em; text-align: center; font-variant-numeric: tabular-nums; }
+#otp, #user_code { min-height: 58px; padding-inline: 16px 6px; font-size: 1.625rem; font-weight: 500; letter-spacing: .3em; text-align: center; font-variant-numeric: tabular-nums; }
 button { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 50px; padding: 10px 20px; border: 0; border-radius: 25px; font: inherit; letter-spacing: inherit; font-weight: 500; cursor: pointer;
   color: #fff; background: var(--tint); transition: transform .2s ease, background-color .2s ease; }
 button.secondary { margin-top: 10px; color: var(--ink); background: var(--fill); }
@@ -139,7 +141,10 @@ button.secondary { margin-top: 10px; color: var(--ink); background: var(--fill);
 button:active { transform: scale(.98); }
 .err { color: var(--danger); font-size: .9375rem; font-weight: 500; margin: 0 0 16px; text-align: center; }
 .muted { margin: 0 0 28px; color: var(--muted); text-align: center; overflow-wrap: anywhere; text-wrap: balance; }
+.muted.last { margin-bottom: 0; }
 .muted strong { color: var(--ink); font-weight: 600; }
+#user_code { letter-spacing: .12em; text-transform: uppercase; }
+.code { margin: 0 0 14px; font-size: 1.625rem; font-weight: 600; letter-spacing: .1em; text-align: center; }
 .scopes { list-style: none; padding: 0; margin: 0 0 28px; border-block: 1px solid var(--rule); }
 .scopes li { padding: 14px 0; }
 .scopes li + li { border-top: 1px solid var(--rule); }
@@ -158,7 +163,11 @@ button:active { transform: scale(.98); }
   <div class="card">
   <div class="brand">${logoImg(opts.app, base)}<h1>${name}</h1></div>
   ${opts.body}</div>
-  <p class="support">Need help? <a href="mailto:${escapeHtml(opts.app.support_email)}">${escapeHtml(opts.app.support_email)}</a></p>
+  ${
+    opts.app.support_email
+      ? `<p class="support">Need help? <a href="mailto:${escapeHtml(opts.app.support_email)}">${escapeHtml(opts.app.support_email)}</a></p>`
+      : ''
+  }
 </main>
 </body>
 </html>`;
@@ -343,6 +352,8 @@ export function renderConsentPage(opts: {
   clientName: string;
   scopes: string[];
   redirectUri: string;
+  /** Set when approving a device: the code that device shows. */
+  deviceUserCode?: string;
   error?: string;
 }): { html: string; headers: HeadersInit } {
   const err = opts.error ? `<p class="err" role="alert">${escapeHtml(opts.error)}</p>` : '';
@@ -365,7 +376,12 @@ export function renderConsentPage(opts: {
   }
   const body = `
 ${err}
-<p class="muted"><strong>${escapeHtml(opts.clientName)}</strong> requests access:</p>
+${
+  opts.deviceUserCode
+    ? `<p class="muted"><strong>${escapeHtml(opts.clientName)}</strong> wants access from another device or app. Allow it only if you started this and it shows this code:</p>
+<p class="code">${escapeHtml(opts.deviceUserCode)}</p>`
+    : `<p class="muted"><strong>${escapeHtml(opts.clientName)}</strong> requests access:</p>`
+}
 <form method="POST" action="/authorize/consent">
   <ul class="scopes">${scopes}</ul>
   <input type="hidden" name="auth_request_id" value="${escapeHtml(opts.authRequestId)}" />
@@ -379,6 +395,55 @@ ${err}
       nonce: opts.nonce,
       formActionOrigins: redirectOrigin ? [redirectOrigin] : []
     })
+  };
+}
+
+/** Where a person types the code their device or app shows. */
+export function renderDevicePage(opts: {
+  nonce: string;
+  userCode: string;
+  error?: string;
+}): { html: string; headers: HeadersInit } {
+  const err = opts.error ? `<p class="err" role="alert">${escapeHtml(opts.error)}</p>` : '';
+  const body = `
+${err}
+<p class="muted">Enter the code shown by the app you want to connect. If someone else sent you this link or code, close this page.</p>
+<form method="POST" action="/device">
+  <label for="user_code">Code</label>
+  <input id="user_code" name="user_code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" required maxlength="20" value="${escapeHtml(opts.userCode)}" />
+  <button type="submit">Continue</button>
+</form>`;
+  return {
+    html: layout({
+      app: { name: 'Connect an app', accent_color: '#0071e3', support_email: '' },
+      nonce: opts.nonce,
+      title: 'Enter code',
+      body
+    }),
+    headers: securityHeaders({ nonce: opts.nonce, formActionOrigins: [] })
+  };
+}
+
+export function renderDeviceResultPage(opts: {
+  app: AppConfig;
+  nonce: string;
+  clientName: string;
+  result: 'approved' | 'denied' | 'expired';
+}): { html: string; headers: HeadersInit } {
+  const client = `<strong>${escapeHtml(opts.clientName)}</strong>`;
+  const [title, text] = {
+    approved: ['Connected', `${client} is connected. You can close this page and go back to it.`],
+    denied: ['Not connected', `${client} was not given access. You can close this page.`],
+    expired: ['Code expired', `This code expired or was already used. Ask ${client} for a new one.`]
+  }[opts.result];
+  return {
+    html: layout({
+      app: opts.app,
+      nonce: opts.nonce,
+      title,
+      body: `<p class="muted last" role="status">${text}</p>`
+    }),
+    headers: securityHeaders({ nonce: opts.nonce, formActionOrigins: [] })
   };
 }
 

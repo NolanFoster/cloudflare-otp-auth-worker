@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { Env } from '../../types/env';
 import { sha256Hex } from '../base64';
 import { requireAuthDb } from '../config';
+import { DEVICE_GRANT, pollDevice } from '../device';
 import { oauthJsonError } from '../errors';
 import { verifyPkceS256 } from '../pkce';
 import { exactRedirectMatch } from '../redirect';
@@ -47,7 +48,15 @@ tokenRoutes.post('/token', async (c) => {
     if (grantType === 'refresh_token') {
       return handleRefreshToken(c, db, body);
     }
-    return oauthJsonError(c, 400, 'unsupported_grant_type', 'Only authorization_code and refresh_token are supported');
+    if (grantType === DEVICE_GRANT) {
+      return await handleDeviceCode(c, db, body);
+    }
+    return oauthJsonError(
+      c,
+      400,
+      'unsupported_grant_type',
+      'Only authorization_code, refresh_token and device_code are supported'
+    );
   } catch (err) {
     console.error('token error', err);
     return oauthJsonError(c, 500, 'server_error', 'Token request failed');
@@ -142,6 +151,57 @@ async function handleAuthorizationCode(
     expires_in: access.expiresIn,
     refresh_token: refresh.refreshToken,
     scope: consumed.scope
+  });
+}
+
+async function handleDeviceCode(
+  c: { env: Env; json: (b: unknown, s?: number) => Response },
+  db: D1Database,
+  body: Record<string, string>
+): Promise<Response> {
+  if (!body.device_code || !body.client_id) {
+    return oauthJsonError(c as never, 400, 'invalid_request', 'device_code and client_id are required');
+  }
+  if (!c.env.OAUTH_RETRY_KEY?.trim()) {
+    return oauthJsonError(c as never, 500, 'server_error', 'OAUTH_RETRY_KEY not configured');
+  }
+
+  const now = Date.now();
+  const polled = await pollDevice(db, body.device_code, body.client_id, now);
+  if (!polled.ok) {
+    if (polled.revokeFamilyId) await revokeFamily(db, polled.revokeFamilyId, now);
+    return oauthJsonError(c as never, 400, polled.error, polled.description);
+  }
+
+  const { row } = polled;
+  const refresh = await issueNewRefreshFamily(
+    db,
+    {
+      clientId: row.client_id,
+      appId: row.app_id,
+      userId: row.user_id,
+      scope: row.scope,
+      resource: row.resource
+    },
+    now
+  );
+  await db
+    .prepare(`UPDATE device_codes SET issued_family_id = ? WHERE device_code_hash = ?`)
+    .bind(refresh.familyId, polled.hash)
+    .run();
+
+  const access = await createAccessToken(c.env, {
+    sub: row.user_id,
+    resource: row.resource,
+    scope: row.scope,
+    clientId: row.client_id
+  });
+  return c.json({
+    access_token: access.token,
+    token_type: 'Bearer',
+    expires_in: access.expiresIn,
+    refresh_token: refresh.refreshToken,
+    scope: row.scope
   });
 }
 

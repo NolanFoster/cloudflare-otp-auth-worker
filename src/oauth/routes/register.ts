@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { Env } from '../../types/env';
 import { registerClient } from '../dcr';
-import { dcrMaxClients, dcrMaxClientsPerIp, requireAuthDb } from '../config';
+import { clientIp, dcrMaxClients, dcrMaxClientsPerIp, requireAuthDb } from '../config';
 
 export const registerRoutes = new Hono<{ Bindings: Env }>();
 
@@ -18,13 +18,8 @@ registerRoutes.post('/register', async (c) => {
       );
     }
 
-    const ip =
-      c.req.header('CF-Connecting-IP') ||
-      c.req.header('X-Forwarded-For')?.split(',')[0]?.trim() ||
-      'unknown';
-
     const result = await registerClient(db, body, {
-      ip,
+      ip: clientIp(c),
       maxClients: dcrMaxClients(c.env),
       maxClientsPerIp: dcrMaxClientsPerIp(c.env)
     });

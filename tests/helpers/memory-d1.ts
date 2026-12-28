@@ -2,7 +2,7 @@
  * D1-compatible wrapper around better-sqlite3 for unit/integration tests.
  */
 import Database from 'better-sqlite3';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -129,13 +129,12 @@ export class MemoryD1Database {
   }
 }
 
-/** Apply the OAuth/passkeys migration to a MemoryD1Database. */
+/** Apply all migrations to a MemoryD1Database. */
 export function applyOauthMigration(db: MemoryD1Database): void {
-  const sql = readFileSync(
-    resolve(__dirname, '../../migrations/0001_oauth_and_passkeys.sql'),
-    'utf8'
-  );
-  db.sqlite.exec(sql);
+  const dir = resolve(__dirname, '../../migrations');
+  for (const file of readdirSync(dir).sort()) {
+    db.sqlite.exec(readFileSync(resolve(dir, file), 'utf8'));
+  }
 }
 
 export function createTestAuthDb(): MemoryD1Database & D1Database {

@@ -42,7 +42,11 @@ describe('discovery + JWKS + ES256 access tokens', () => {
     expect(doc.revocation_endpoint).toBe('https://auth.example.com/revoke');
     expect(doc.jwks_uri).toBe('https://auth.example.com/.well-known/jwks.json');
     expect(doc.response_types_supported).toEqual(['code']);
-    expect(doc.grant_types_supported).toEqual(['authorization_code', 'refresh_token']);
+    expect(doc.grant_types_supported).toEqual([
+      'authorization_code',
+      'refresh_token',
+      'urn:ietf:params:oauth:grant-type:device_code'
+    ]);
     expect(doc.code_challenge_methods_supported).toEqual(['S256']);
     expect(doc.token_endpoint_auth_methods_supported).toEqual(['none']);
     expect(doc.authorization_response_iss_parameter_supported).toBe(true);
