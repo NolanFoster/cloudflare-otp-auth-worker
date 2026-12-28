@@ -165,6 +165,19 @@ describe('coverage boosters', () => {
     expect(res.headers.get('Cache-Control')).toContain('max-age=300');
   });
 
+  it('keeps the Grok callback in the browser, and only that one', () => {
+    const go = (uri: string) =>
+      new URL(
+        redirectWithCode(uri, { code: 'c', state: 's', iss: 'https://auth.example' }).headers.get('Location')!
+      ).searchParams;
+    const grok = go('https://grok.com/connectors/callback?x=1');
+    expect(grok.get('stay_in_browser')).toBe('true');
+    expect([grok.get('code'), grok.get('state'), grok.get('x')]).toEqual(['c', 's', '1']);
+    for (const other of ['https://claude.ai/cb', 'https://grok.com.example.org/cb', 'https://notgrok.com/cb']) {
+      expect(go(other).has('stay_in_browser')).toBe(false);
+    }
+  });
+
   it('covers apps parse edge cases and logo branding redirect', async () => {
     expect(parseAppsConfig(undefined).ok).toBe(true);
     expect(parseAppsConfig('not-json').ok).toBe(false);

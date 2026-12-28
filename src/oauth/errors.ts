@@ -47,5 +47,10 @@ export function redirectWithCode(
     url.searchParams.set('state', params.state);
   }
   url.searchParams.set('iss', params.iss);
+  if (url.hostname === 'grok.com') {
+    // Grok's iOS app claims its own OAuth callback page and then drops the code. Its
+    // apple-app-site-association keeps URLs with this parameter in the browser.
+    url.searchParams.set('stay_in_browser', 'true');
+  }
   return Response.redirect(url.toString(), 302);
 }
