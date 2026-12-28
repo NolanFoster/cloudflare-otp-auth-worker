@@ -3,12 +3,14 @@
  */
 
 import { cleanupUnusedClients } from './dcr';
+import { cleanupDeviceCodes } from './device';
 import { clearStaleRetryCiphertexts } from './refresh';
 
 export async function runScheduledCleanup(db: D1Database, now = Date.now()): Promise<{
   clients: number;
   authRequests: number;
   authCodes: number;
+  deviceCodes: number;
   otp: number;
   challenges: number;
   retryCiphertexts: number;
@@ -22,6 +24,7 @@ export async function runScheduledCleanup(db: D1Database, now = Date.now()): Pro
     .prepare(`DELETE FROM auth_codes WHERE expires_at < ? OR (used_at IS NOT NULL AND used_at < ?)`)
     .bind(now, now - 24 * 60 * 60 * 1000)
     .run();
+  const deviceCodes = await cleanupDeviceCodes(db, now);
   const otp = await db
     .prepare(`DELETE FROM oauth_otp WHERE expires_at < ?`)
     .bind(now)
@@ -39,6 +42,7 @@ export async function runScheduledCleanup(db: D1Database, now = Date.now()): Pro
     clients,
     authRequests: changes(ar),
     authCodes: changes(ac),
+    deviceCodes,
     otp: changes(otp),
     challenges: changes(ch),
     retryCiphertexts

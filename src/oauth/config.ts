@@ -17,6 +17,14 @@ export function requireAuthDb(env: Env): D1Database {
   return env.AUTH_DB;
 }
 
+export function clientIp(c: { req: { header: (n: string) => string | undefined } }): string {
+  return (
+    c.req.header('CF-Connecting-IP') ||
+    c.req.header('X-Forwarded-For')?.split(',')[0]?.trim() ||
+    'unknown'
+  );
+}
+
 export function loadApps(env: Env): AppsParseResult {
   return parseAppsConfig(env.APPS_CONFIG);
 }

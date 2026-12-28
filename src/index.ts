@@ -7,6 +7,7 @@ import { EmailService } from './services/email-service';
 import { wellKnownRoutes } from './oauth/routes/well-known';
 import { registerRoutes } from './oauth/routes/register';
 import { authorizeRoutes } from './oauth/routes/authorize';
+import { deviceRoutes } from './oauth/routes/device';
 import { tokenRoutes } from './oauth/routes/token';
 import { revokeRoutes } from './oauth/routes/revoke';
 import { brandingRoutes } from './oauth/routes/branding';
@@ -30,6 +31,7 @@ app.use('*', (c, next) => {
 app.route('/', wellKnownRoutes);
 app.route('/', registerRoutes);
 app.route('/', authorizeRoutes);
+app.route('/', deviceRoutes);
 app.route('/', tokenRoutes);
 app.route('/', revokeRoutes);
 app.route('/', brandingRoutes);
