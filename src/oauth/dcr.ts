@@ -211,9 +211,14 @@ export async function registerClient(
   };
 }
 
-/** Predicate selecting unused clients that have no live child rows. */
+/**
+ * Predicate selecting unused clients that have no live child rows.
+ * Rows without created_ip_hash were added by an operator, not through dynamic
+ * registration. Their client_id is fixed in another app's config, so keep them.
+ */
 const UNUSED_CLIENT_WHERE = `
-  (
+  created_ip_hash IS NOT NULL
+  AND (
     (last_used_at IS NULL AND created_at < ?)
     OR (last_used_at IS NOT NULL AND last_used_at < ?)
   )
