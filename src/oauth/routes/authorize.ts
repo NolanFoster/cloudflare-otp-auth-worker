@@ -636,8 +636,8 @@ authorizeRoutes.post('/authorize/consent', async (c) => {
 
     if (decision !== 'approve') {
       if (authRequest.device_code_hash) {
-        await decideDevice(db, authRequest.device_code_hash, 'denied');
-        return deviceResult(c, db, authRequest, 'denied');
+        const recorded = await decideDevice(db, authRequest.device_code_hash, 'denied');
+        return deviceResult(c, db, authRequest, recorded ? 'denied' : 'expired');
       }
       return redirectWithError(authRequest.redirect_uri, {
         error: 'access_denied',

@@ -128,7 +128,7 @@ export async function decideDevice(
 }
 
 export type PollResult =
-  | { ok: true; hash: string; row: DeviceCodeRow & { user_id: string } }
+  | { ok: true; hash: string; familyId: string; row: DeviceCodeRow & { user_id: string } }
   | { ok: false; error: string; description: string; revokeFamilyId?: string };
 
 /** One poll of the token endpoint. An approved code is handed out once. */
@@ -146,15 +146,7 @@ export async function pollDevice(
   const no = (error: string, description: string): PollResult => ({ ok: false, error, description });
 
   if (!row || row.client_id !== clientId) return no('invalid_grant', 'Unknown device_code');
-  if (row.status === 'used') {
-    // Someone else may have collected the tokens, so stop them from working.
-    return {
-      ok: false,
-      error: 'invalid_grant',
-      description: 'device_code was already used',
-      revokeFamilyId: row.issued_family_id ?? undefined
-    };
-  }
+  if (row.status === 'used' || row.status === 'replayed') return replayed(db, hash);
   if (row.expires_at <= now) return no('expired_token', 'The code expired. Start again.');
   if (row.status === 'denied') return no('access_denied', 'The user denied the request');
   if (row.status === 'pending') {
@@ -170,15 +162,45 @@ export async function pollDevice(
       : no('authorization_pending', 'The user has not approved the request yet');
   }
 
+  const familyId = randomBase64Url(16);
   const claimed = await db
     .prepare(
-      `UPDATE device_codes SET status = 'used'
+      `UPDATE device_codes SET status = 'used', issued_family_id = ?
        WHERE device_code_hash = ? AND status = 'approved' RETURNING *`
     )
-    .bind(hash)
+    .bind(familyId, hash)
     .first<DeviceCodeRow>();
-  if (!claimed?.user_id) return no('invalid_grant', 'device_code was already used');
-  return { ok: true, hash, row: { ...claimed, user_id: claimed.user_id } };
+  if (!claimed?.user_id) return replayed(db, hash);
+  return { ok: true, hash, familyId, row: { ...claimed, user_id: claimed.user_id } };
+}
+
+/**
+ * A code presented twice may be stolen, so the tokens it gave out must stop working.
+ * They may not exist yet. The mark is written before the caller revokes the family, and
+ * the winning request checks it after creating the family, so one of them always acts.
+ */
+async function replayed(db: D1Database, hash: string): Promise<PollResult> {
+  const row = await db
+    .prepare(
+      `UPDATE device_codes SET status = 'replayed' WHERE device_code_hash = ? RETURNING issued_family_id`
+    )
+    .bind(hash)
+    .first<{ issued_family_id: string | null }>();
+  return {
+    ok: false,
+    error: 'invalid_grant',
+    description: 'device_code was already used',
+    revokeFamilyId: row?.issued_family_id ?? undefined
+  };
+}
+
+/** Whether the code was presented again while its tokens were being created. */
+export async function wasReplayed(db: D1Database, hash: string): Promise<boolean> {
+  const row = await db
+    .prepare(`SELECT status FROM device_codes WHERE device_code_hash = ?`)
+    .bind(hash)
+    .first<{ status: string }>();
+  return row?.status !== 'used';
 }
 
 export async function cleanupDeviceCodes(db: D1Database, now = Date.now()): Promise<number> {

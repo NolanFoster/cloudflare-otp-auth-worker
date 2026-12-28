@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { Env } from '../../types/env';
 import { sha256Hex } from '../base64';
 import { requireAuthDb } from '../config';
-import { DEVICE_GRANT, pollDevice } from '../device';
+import { DEVICE_GRANT, pollDevice, wasReplayed } from '../device';
 import { oauthJsonError } from '../errors';
 import { verifyPkceS256 } from '../pkce';
 import { exactRedirectMatch } from '../redirect';
@@ -177,6 +177,7 @@ async function handleDeviceCode(
   const refresh = await issueNewRefreshFamily(
     db,
     {
+      familyId: polled.familyId,
       clientId: row.client_id,
       appId: row.app_id,
       userId: row.user_id,
@@ -185,10 +186,10 @@ async function handleDeviceCode(
     },
     now
   );
-  await db
-    .prepare(`UPDATE device_codes SET issued_family_id = ? WHERE device_code_hash = ?`)
-    .bind(refresh.familyId, polled.hash)
-    .run();
+  if (await wasReplayed(db, polled.hash)) {
+    await revokeFamily(db, polled.familyId, now);
+    return oauthJsonError(c as never, 400, 'invalid_grant', 'device_code was already used');
+  }
 
   const access = await createAccessToken(c.env, {
     sub: row.user_id,

@@ -41,10 +41,12 @@ export async function issueNewRefreshFamily(
     scope: string;
     resource: string;
     authCodeHash?: string;
+    /** Set when the id must be known before the family exists. */
+    familyId?: string;
   },
   now = Date.now()
 ): Promise<IssueRefreshResult> {
-  const familyId = randomBase64Url(16);
+  const familyId = params.familyId ?? randomBase64Url(16);
   const refreshToken = newRefreshTokenValue();
   const tokenHash = await hashRefreshToken(refreshToken);
   const absoluteExpiresAt = absoluteExpiryFromNow(now);

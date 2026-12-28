@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS device_codes (
   app_id TEXT NOT NULL,
   scope TEXT NOT NULL, -- requested; narrowed to what the user granted on approval
   resource TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending', -- pending | approved | denied | used
+  status TEXT NOT NULL DEFAULT 'pending', -- pending | approved | denied | used | replayed
   user_id TEXT,
   issued_family_id TEXT,
   last_polled_at INTEGER,

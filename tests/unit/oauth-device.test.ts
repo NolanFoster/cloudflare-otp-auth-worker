@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { decodeJwt } from 'jose';
 import app from '@/index';
-import { cleanupDeviceCodes, DEVICE_GRANT, newUserCode } from '@/oauth/device';
+import { cleanupDeviceCodes, DEVICE_GRANT, newUserCode, pollDevice } from '@/oauth/device';
 import { createSessionToken, sessionCookieHeader } from '@/oauth/sessions';
 import { hashEmail, hashOTP } from '@/utils/crypto';
 import { createTestAuthDb, type MemoryD1Database } from '../helpers/memory-d1';
@@ -159,6 +159,53 @@ describe('device authorization (RFC 8628)', () => {
     expect((await decide(other, approve)).status).toBe(400);
     expect((await poll(code)).body.error).toBe('access_denied');
     expect((await enter(userCode)).status).toBe(400);
+  });
+
+  it('does not claim an app was refused when it was already approved', async () => {
+    const { device_code: code, user_code: userCode } = (await start()).body;
+    const [page, other] = [await enter(userCode), await enter(userCode)];
+    await decide(page, approve);
+    const late = await decide(other, { decision: 'deny' });
+    expect(late.status).toBe(400);
+    expect(late.html).toContain('already used');
+    expect(late.html).not.toContain('was not given access');
+    expect((await poll(code)).status).toBe(200);
+  });
+
+  it('gives no working tokens when a code is collected twice at once', async () => {
+    const live = () =>
+      (db.sqlite.prepare('SELECT COUNT(*) AS c FROM refresh_families WHERE revoked_at IS NULL').get() as { c: number }).c;
+
+    // The second request lands after the first claimed the code, before its tokens exist.
+    const first = (await start()).body;
+    await decide(await enter(first.user_code), approve);
+    const prepare = db.prepare.bind(db);
+    let second: Awaited<ReturnType<typeof pollDevice>> | undefined;
+    vi.spyOn(db, 'prepare').mockImplementation((sql: string) => {
+      const statement = prepare(sql);
+      if (second || !sql.includes('INSERT INTO refresh_families')) return statement;
+      const bind = statement.bind.bind(statement);
+      statement.bind = (...args: unknown[]) => {
+        const bound = bind(...args);
+        const run = bound.run.bind(bound);
+        bound.run = (async () => {
+          second = await pollDevice(db, first.device_code, clientId);
+          return run();
+        }) as typeof bound.run;
+        return bound;
+      };
+      return statement;
+    });
+    expect((await poll(first.device_code)).body.error).toBe('invalid_grant');
+    expect(second).toMatchObject({ ok: false, error: 'invalid_grant' });
+    expect(live()).toBe(0);
+    vi.restoreAllMocks();
+
+    // Both requests at the same moment.
+    const next = (await start()).body;
+    await decide(await enter(next.user_code), approve);
+    await Promise.all([poll(next.device_code), poll(next.device_code)]);
+    expect(live()).toBe(0);
   });
 
   it('expires codes, and slows down clients that poll too fast', async () => {

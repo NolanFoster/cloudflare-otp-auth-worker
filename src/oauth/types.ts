@@ -59,7 +59,7 @@ export interface DeviceCodeRow {
   app_id: string;
   scope: string;
   resource: string;
-  status: 'pending' | 'approved' | 'denied' | 'used';
+  status: 'pending' | 'approved' | 'denied' | 'used' | 'replayed';
   user_id: string | null;
   issued_family_id: string | null;
   last_polled_at: number | null;
