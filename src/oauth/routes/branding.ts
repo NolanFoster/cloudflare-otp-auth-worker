@@ -2,9 +2,12 @@ import { Hono } from 'hono';
 import { Env } from '../../types/env';
 import { loadApps, getLogoHosts } from '../config';
 import { isAllowedLogoUrl } from '../apps';
+import { fontResponse } from '../font';
 import { sanitizeLogoSvg, svgImageResponse } from '../svg';
 
 export const brandingRoutes = new Hono<{ Bindings: Env }>();
+
+brandingRoutes.get('/assets/geist-1.woff2', () => fontResponse());
 
 brandingRoutes.get('/branding/:appId/logo.svg', (c) => {
   const apps = loadApps(c.env);
