@@ -163,7 +163,7 @@ button:active { transform: scale(.98); }
 .scopes input[type=checkbox]:checked::before { transform: translateX(22px); }
 .support { margin: 18px 0 0; font-size: .875rem; color: var(--muted); text-align: center; overflow-wrap: anywhere; }
 @media (forced-colors: active) { .scopes input[type=checkbox] { appearance: auto; -webkit-appearance: auto; } .scopes input[type=checkbox]::before { display: none; } }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { *, ::before { transition: none !important; } }
 </style>
 </head>
 <body>
