@@ -33,10 +33,10 @@ export function securityHeaders(opts: {
 
 function logoImg(app: AppConfig, basePath: string): string {
   if (app.logo_svg) {
-    return `<img class="logo" src="${escapeHtml(basePath)}/branding/${escapeHtml(app.app_id)}/logo.svg" alt="" width="48" height="48" />`;
+    return `<img class="logo" src="${escapeHtml(basePath)}/branding/${escapeHtml(app.app_id)}/logo.svg" alt="" width="64" height="64" />`;
   }
   if (app.logo_url) {
-    return `<img class="logo" src="${escapeHtml(app.logo_url)}" alt="" width="48" height="48" />`;
+    return `<img class="logo" src="${escapeHtml(app.logo_url)}" alt="" width="64" height="64" />`;
   }
   return '';
 }
@@ -67,7 +67,8 @@ export function contrast(a: Rgb, b: Rgb): number {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
 }
 
-const GLASS_OPACITY = 0.88;
+const SHEET: Rgb = [255, 255, 255];
+const SHEET_DARK: Rgb = [28, 28, 30];
 
 /**
  * Colours for one app, from an accent that can be any hex value. The accent is
@@ -75,24 +76,18 @@ const GLASS_OPACITY = 0.88;
  */
 export function accentTints(hex: string) {
   const accent = parseHex(hex);
-  const until = (toward: Rgb, ok: (c: Rgb) => boolean): Rgb => {
+  const until = (toward: Rgb, ok: (c: Rgb) => boolean): string => {
     for (let share = 1; share > 0; share -= 0.04) {
       const c = mix(accent, toward, share);
-      if (ok(c)) return c;
+      if (ok(c)) return `rgb(${c.join(' ')})`;
     }
-    return toward;
+    return `rgb(${toward.join(' ')})`;
   };
-  const css = (c: Rgb) => `rgb(${c.join(' ')})`;
-  const washLight = mix(accent, WHITE, 0.24);
-  const washDark = mix(accent, [9, 13, 19], 0.2);
-  // White text sits on the glass, which at worst has white behind it.
-  const glass = until(BLACK, (c) => contrast(WHITE, mix(c, WHITE, GLASS_OPACITY)) >= 4.6);
   return {
-    glass: `rgb(${glass.join(' ')} / ${GLASS_OPACITY})`,
-    onLight: css(until(BLACK, (c) => contrast(c, washLight) >= 4.6)),
-    onDark: css(until(WHITE, (c) => contrast(c, washDark) >= 5.4)),
-    washLight: css(washLight),
-    washDark: css(washDark)
+    /** Behind white text. */
+    fill: until(BLACK, (c) => contrast(WHITE, c) >= 4.6),
+    onLight: until(BLACK, (c) => contrast(c, mix(SHEET, BLACK, 0.96)) >= 4.6),
+    onDark: until(WHITE, (c) => contrast(c, SHEET_DARK) >= 5)
   };
 }
 
@@ -115,63 +110,54 @@ function layout(opts: {
 <link rel="preload" href="/assets/geist-1.woff2" as="font" type="font/woff2" crossorigin/>
 <style nonce="${opts.nonce}">
 @font-face { font-family: Geist; src: url(/assets/geist-1.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
-:root { color-scheme: light dark; --tint: ${tint.glass}; --accent: ${tint.onLight}; --wash: ${tint.washLight};
-  --bg: #eaf0f4; --cool: #cbdaf6; --warm: #f4e6d2; --ink: #11161a; --muted: #434e58; --line: rgb(255 255 255 / .75); --rule: rgb(25 45 70 / .16); --edge: #66717c;
-  --paper: rgb(255 255 255 / .7); --clear: rgb(255 255 255 / .42); --hover: rgb(255 255 255 / .72); --well: rgb(255 255 255 / .6); --track: rgb(25 45 70 / .14); --drop: rgb(20 40 70 / .15); --danger: #a51f14;
-  --rim: inset 0 1px 1px rgb(255 255 255 / .95), inset 1px 0 1px rgb(255 255 255 / .55), inset -1px -1px 1px rgb(255 255 255 / .45), inset 0 -8px 14px -10px rgb(255 255 255 / .8);
-  --tint-rim: inset 0 1px 1px rgb(255 255 255 / .65), inset 1px 0 1px rgb(255 255 255 / .22), inset -1px -1px 1px rgb(255 255 255 / .28), inset 0 -10px 16px -12px rgb(255 255 255 / .7); }
-@media (prefers-color-scheme: dark) { :root { --accent: ${tint.onDark}; --wash: ${tint.washDark};
-  --bg: #090d13; --cool: #15274a; --warm: #2e2213; --ink: #ebeff3; --muted: #b5bfc9; --line: rgb(255 255 255 / .14); --rule: rgb(255 255 255 / .12); --edge: #8a949f;
-  --paper: rgb(22 28 38 / .7); --clear: rgb(255 255 255 / .09); --hover: rgb(255 255 255 / .15); --well: rgb(0 0 0 / .3); --track: rgb(0 0 0 / .4); --drop: rgb(0 0 0 / .4); --danger: #ffa198;
-  --rim: inset 0 1px 1px rgb(255 255 255 / .28), inset 1px 0 1px rgb(255 255 255 / .1), inset -1px -1px 1px rgb(255 255 255 / .1), inset 0 -8px 14px -10px rgb(255 255 255 / .16); } }
-@media (prefers-reduced-transparency: reduce) { :root { --paper: #fdfeff; --clear: #fff; --hover: #eef2f6; --well: #fff; } }
-@media (prefers-reduced-transparency: reduce) and (prefers-color-scheme: dark) { :root { --paper: #1a212c; --clear: #2a323e; --hover: #353e4b; --well: #0c1016; } }
-@media (prefers-contrast: more) { :root { --edge: var(--ink); --line: var(--ink); --muted: var(--ink); } }
+:root { color-scheme: light dark; --tint: ${tint.fill}; --accent: ${tint.onLight};
+  --bg: #f5f5f7; --card: #fff; --ink: #1d1d1f; --muted: #66666b; --rule: rgb(0 0 0 / .09); --edge: #86868b; --fill: #e8e8ed; --fill-on: #dedee3; --danger: #c80014; }
+@media (prefers-color-scheme: dark) { :root { --accent: ${tint.onDark};
+  --bg: #000; --card: #1c1c1e; --ink: #f5f5f7; --muted: #a1a1a6; --rule: rgb(255 255 255 / .12); --edge: #7c7c82; --fill: #2c2c2e; --fill-on: #3a3a3c; --danger: #ff8178; } }
+@media (prefers-contrast: more) { :root { --edge: var(--ink); --rule: var(--ink); --muted: var(--ink); } }
 * { box-sizing: border-box; min-width: 0; }
 [hidden] { display: none !important; }
-html { background: var(--bg); }
-body { margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 24px 16px;
-  color: var(--ink); font: 16px/1.5 Geist, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-tap-highlight-color: transparent; }
-/* The colour the glass looks through. A fixed layer, because iOS ignores background-attachment. */
-body::before { content: ""; position: fixed; inset: 0; z-index: -1;
-  background: radial-gradient(70vmax 60vmax at 10% 0%, var(--wash), transparent), radial-gradient(60vmax 55vmax at 100% 30%, var(--cool), transparent), radial-gradient(55vmax 50vmax at 30% 100%, var(--warm), transparent); }
+html { background: var(--bg); -webkit-text-size-adjust: 100%; }
+body { margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 32px 16px;
+  color: var(--ink); font: 16px/1.5 Geist, system-ui, -apple-system, "Segoe UI", sans-serif; letter-spacing: -.006em; -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-a { color: var(--accent); }
+a { color: var(--accent); text-underline-offset: 3px; }
 .panel { width: 100%; max-width: 420px; }
-.brand { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 22px; margin-bottom: 14px; color: #fff; background: var(--tint);
-  border: 1px solid rgb(255 255 255 / .35); border-radius: 30px; box-shadow: var(--tint-rim), 0 8px 24px var(--drop); }
-.brand:has(.logo) { padding-inline-start: 10px; }
-.brand h1 { margin: 0; font-size: 1.1875rem; line-height: 1.25; font-weight: 700; overflow-wrap: anywhere; }
-.logo { flex: none; width: 42px; height: 42px; border-radius: 21px; object-fit: contain; background: #fff; }
-.card-inner { background: var(--paper); border: 1px solid var(--line); border-radius: 28px; padding: 26px 24px 24px; box-shadow: var(--rim), 0 10px 32px var(--drop); }
-label { display: block; font-weight: 600; margin-bottom: 6px; }
-input[type=email], input[type=text] { width: 100%; min-height: 50px; padding: 10px 18px; margin-bottom: 16px; font: inherit; color: inherit;
-  background: var(--well); border: 1px solid var(--edge); border-radius: 25px; box-shadow: inset 0 1px 4px var(--drop); }
-#otp { font-size: 1.375rem; letter-spacing: .28em; font-variant-numeric: tabular-nums; }
-button { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 48px; padding: 10px 18px; font: inherit; font-weight: 600; cursor: pointer;
-  color: #fff; background: var(--tint); border: 1px solid rgb(255 255 255 / .35); border-radius: 24px; box-shadow: var(--tint-rim), 0 4px 14px var(--drop); transition: transform .18s ease, box-shadow .18s ease, background-color .18s ease; }
-button.secondary { margin-top: 10px; color: var(--ink); background: var(--clear); border-color: var(--line); box-shadow: var(--rim), 0 3px 10px var(--drop); }
-@media (hover: hover) { button.secondary:hover { background: var(--hover); } }
+.card { background: var(--card); border-radius: 28px; padding: 40px clamp(22px, 7vw, 36px) 36px; }
+.brand { display: flex; flex-direction: column; align-items: center; gap: 18px; margin-bottom: 10px; text-align: center; }
+.brand h1 { margin: 0; font-size: 1.75rem; line-height: 1.15; font-weight: 650; letter-spacing: -.035em; overflow-wrap: anywhere; text-wrap: balance; }
+.logo { width: 64px; height: 64px; border-radius: 17px; object-fit: contain; }
+label { display: block; font-size: .9375rem; font-weight: 500; margin-bottom: 8px; }
+input[type=email], input[type=text] { width: 100%; min-height: 50px; padding: 12px 16px; margin-bottom: 18px; font: inherit; letter-spacing: inherit; color: inherit;
+  background: var(--card); border: 1px solid var(--edge); border-radius: 12px; }
+input[type=email]:focus, input[type=text]:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+#otp { min-height: 58px; padding-inline: 16px 6px; font-size: 1.625rem; font-weight: 500; letter-spacing: .3em; text-align: center; font-variant-numeric: tabular-nums; }
+button { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 50px; padding: 10px 20px; border: 0; border-radius: 25px; font: inherit; letter-spacing: inherit; font-weight: 500; cursor: pointer;
+  color: #fff; background: var(--tint); transition: transform .2s ease, background-color .2s ease; }
+button.secondary { margin-top: 10px; color: var(--ink); background: var(--fill); }
+@media (hover: hover) { button.secondary:hover { background: var(--fill-on); } }
 button:active { transform: scale(.98); }
-.err { color: var(--danger); font-weight: 600; margin: 0 0 14px; }
-.muted { margin: 0 0 18px; overflow-wrap: anywhere; }
-.scopes { list-style: none; padding: 0; margin: 0 0 20px; }
-.scopes li { padding: 12px 0; }
+.err { color: var(--danger); font-size: .9375rem; font-weight: 500; margin: 0 0 16px; text-align: center; }
+.muted { margin: 0 0 28px; color: var(--muted); text-align: center; overflow-wrap: anywhere; text-wrap: balance; }
+.muted strong { color: var(--ink); font-weight: 600; }
+.scopes { list-style: none; padding: 0; margin: 0 0 28px; border-block: 1px solid var(--rule); }
+.scopes li { padding: 14px 0; }
 .scopes li + li { border-top: 1px solid var(--rule); }
-.scopes label { display: flex; gap: 14px; align-items: center; min-height: 32px; margin: 0; font-weight: 400; cursor: pointer; }
-.scopes input[type=checkbox] { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 52px; height: 30px; margin: 0; border: 1px solid var(--edge); border-radius: 15px; background: var(--track); cursor: pointer; }
-.scopes input[type=checkbox]::before { content: ""; position: absolute; top: 2px; left: 2px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / .3), 0 2px 5px rgb(0 0 0 / .3); transition: transform .15s ease; }
-.scopes input[type=checkbox]:checked { background: var(--tint); }
-.scopes input[type=checkbox]:checked::before { transform: translateX(22px); }
-.support { margin: 18px 0 0; font-size: .875rem; color: var(--muted); text-align: center; overflow-wrap: anywhere; }
+.scopes label { display: flex; flex-direction: row-reverse; justify-content: space-between; gap: 18px; align-items: center; min-height: 32px; margin: 0; font-size: 1rem; font-weight: 400; cursor: pointer; }
+.scopes input[type=checkbox] { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 51px; height: 31px; margin: 0; border: 1px solid var(--edge); border-radius: 16px; background: var(--fill); cursor: pointer; transition: background-color .2s ease; }
+.scopes input[type=checkbox]::before { content: ""; position: absolute; top: 2px; left: 2px; width: 25px; height: 25px; border-radius: 50%; background: #fff; box-shadow: 0 1px 1px rgb(0 0 0 / .1), 0 3px 8px rgb(0 0 0 / .18); transition: transform .2s ease; }
+.scopes input[type=checkbox]:checked { background: var(--tint); border-color: var(--tint); }
+.scopes input[type=checkbox]:checked::before { transform: translateX(20px); }
+.support { margin: 22px 0 0; font-size: .875rem; color: var(--muted); text-align: center; overflow-wrap: anywhere; }
 @media (forced-colors: active) { .scopes input[type=checkbox] { appearance: auto; -webkit-appearance: auto; } .scopes input[type=checkbox]::before { display: none; } }
 @media (prefers-reduced-motion: reduce) { *, ::before { transition: none !important; } }
 </style>
 </head>
 <body>
 <main class="panel">
+  <div class="card">
   <div class="brand">${logoImg(opts.app, base)}<h1>${name}</h1></div>
-  <div class="card-inner">${opts.body}</div>
+  ${opts.body}</div>
   <p class="support">Need help? <a href="mailto:${escapeHtml(opts.app.support_email)}">${escapeHtml(opts.app.support_email)}</a></p>
 </main>
 </body>
