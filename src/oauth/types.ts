@@ -12,6 +12,8 @@ export interface AppConfig {
   from_email?: string;
   email_subject_template?: string;
   allowed_scopes: string[];
+  /** Human-readable text shown for each scope on the consent page. */
+  scope_descriptions?: Record<string, string>;
   default_scopes: string[];
   sso_mode?: SsoMode;
 }

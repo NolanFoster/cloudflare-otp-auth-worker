@@ -81,6 +81,8 @@ button.secondary { background: transparent; color: var(--text); border: 1px soli
 .muted { color: var(--muted); font-size: .9rem; margin: 0 0 16px; }
 .scopes { list-style: none; padding: 0; margin: 0 0 16px; }
 .scopes li { padding: 8px 0; border-bottom: 1px solid #2a3548; font-size: .95rem; }
+.scopes label { display: flex; gap: 10px; align-items: flex-start; margin: 0; color: var(--text); font-size: .95rem; cursor: pointer; }
+.scopes input { width: 18px; height: 18px; margin: 2px 0 0; flex: none; accent-color: var(--accent); }
 .support { margin-top: 18px; font-size: .8rem; color: var(--muted); text-align: center; }
 </style>
 </head>
@@ -276,8 +278,16 @@ export function renderConsentPage(opts: {
   error?: string;
 }): { html: string; headers: HeadersInit } {
   const err = opts.error ? `<p class="err" role="alert">${escapeHtml(opts.error)}</p>` : '';
+  // Each scope posts its own field, so the user can grant only some of them.
+  const single = opts.scopes.length === 1;
   const scopes = opts.scopes
-    .map((s) => `<li>${escapeHtml(s)}</li>`)
+    .map((s) => {
+      const name = escapeHtml(`grant:${s}`);
+      const text = escapeHtml(opts.app.scope_descriptions?.[s] ?? s);
+      return single
+        ? `<li><input type="hidden" name="${name}" value="1" />${text}</li>`
+        : `<li><label><input type="checkbox" name="${name}" value="1" checked /><span>${text}</span></label></li>`;
+    })
     .join('');
   let redirectOrigin = '';
   try {
@@ -288,8 +298,8 @@ export function renderConsentPage(opts: {
   const body = `
 ${err}
 <p class="muted"><strong>${escapeHtml(opts.clientName)}</strong> requests access:</p>
-<ul class="scopes">${scopes}</ul>
 <form method="POST" action="/authorize/consent">
+  <ul class="scopes">${scopes}</ul>
   <input type="hidden" name="auth_request_id" value="${escapeHtml(opts.authRequestId)}" />
   <input type="hidden" name="csrf" value="${escapeHtml(opts.csrfToken)}" />
   <button type="submit" name="decision" value="approve">Allow</button>
