@@ -52,6 +52,11 @@ describe('DCR + refresh + oauth OTP', () => {
     if (!reg.ok) {
       return;
     }
+    db.sqlite
+      .prepare(
+        `INSERT INTO oauth_clients (client_id, redirect_uris, created_at) VALUES ('operator', '[]', 0)`
+      )
+      .run();
     // Force old created_at
     db.sqlite
       .prepare(`UPDATE oauth_clients SET created_at = ?, last_used_at = NULL WHERE client_id = ?`)
@@ -59,6 +64,8 @@ describe('DCR + refresh + oauth OTP', () => {
 
     const deleted = await cleanupUnusedClients(db, Date.now());
     expect(deleted).toBeGreaterThanOrEqual(1);
+    const left = db.sqlite.prepare(`SELECT client_id FROM oauth_clients`).all();
+    expect(left).toEqual([{ client_id: 'operator' }]);
   });
 
   it('cleans stale clients with revoked/expired children under foreign_keys=ON', async () => {
