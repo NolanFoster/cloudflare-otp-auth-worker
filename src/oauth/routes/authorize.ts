@@ -114,6 +114,9 @@ async function sendBrandedOtp(
     `From: ${fromHeader}`,
     `To: ${email}`,
     `Subject: ${content.subject}`,
+    // Cloudflare rejects messages without a Message-ID ("invalid message-id").
+    `Message-ID: <${crypto.randomUUID()}@${content.fromEmail.split('@')[1]}>`,
+    `Date: ${new Date().toUTCString()}`,
     'MIME-Version: 1.0',
     `Content-Type: multipart/alternative; boundary="${boundary}"`,
     '',
@@ -275,7 +278,12 @@ authorizeRoutes.get('/authorize', async (c) => {
     app = validateAppLogo(app, c.env);
 
     const requested = parseScopeParam(scopeParam);
-    const pendingScopes = computeGrantedScopes(app, requested.length ? requested : undefined, undefined);
+    let pendingScopes = computeGrantedScopes(app, requested, undefined);
+    if (pendingScopes.length === 0) {
+      // Only unknown scopes requested: offer the defaults (RFC 6749 §3.3). The user still
+      // approves them, and the token response reports what was granted.
+      pendingScopes = [...app.default_scopes];
+    }
 
     const now = Date.now();
     const authRequestId = randomBase64Url(18);
@@ -588,7 +596,25 @@ authorizeRoutes.post('/authorize/consent', async (c) => {
     }
     const app = apps.byId.get(authRequest.app_id)!;
     const requested = parseScopeParam(authRequest.scope);
-    const approved = computeGrantedScopes(app, requested, requested);
+    const approved = computeGrantedScopes(
+      app,
+      requested,
+      requested.filter((s) => form[`grant:${s}`] === '1')
+    );
+    if (approved.length === 0) {
+      const client = await loadClient(db, authRequest.client_id);
+      const page = renderConsentPage({
+        app: validateAppLogo(app, c.env),
+        authRequestId,
+        csrfToken: csrf!,
+        nonce: newNonce(),
+        clientName: client?.client_name || 'Application',
+        scopes: requested,
+        redirectUri: authRequest.redirect_uri,
+        error: 'Select at least one permission, or choose Deny.'
+      });
+      return htmlResponse(page.html, page.headers, 400);
+    }
 
     await db
       .prepare(

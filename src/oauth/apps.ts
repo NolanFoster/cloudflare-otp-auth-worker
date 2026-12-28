@@ -144,6 +144,17 @@ function validateAppConfig(
     sso_mode
   };
 
+  if (o.scope_descriptions != null) {
+    const d = o.scope_descriptions;
+    if (
+      typeof d !== 'object' ||
+      Array.isArray(d) ||
+      !Object.values(d).every((v) => typeof v === 'string')
+    ) {
+      return { ok: false, error: `scope_descriptions must map scopes to strings (${o.app_id})` };
+    }
+    app.scope_descriptions = d as Record<string, string>;
+  }
   if (typeof o.logo_url === 'string') {
     app.logo_url = o.logo_url;
   }

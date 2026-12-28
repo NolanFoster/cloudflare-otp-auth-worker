@@ -112,11 +112,14 @@ curl -s https://auth.example.com/register \
   "email_subject_template": "{{otp}} is your {{app_name}} verification code",
   "allowed_scopes": ["read", "write"],
   "default_scopes": ["read"],
+  "scope_descriptions": { "read": "View your data", "write": "Change your data" },
   "sso_mode": "isolated",
   "logo_url": "https://cdn.example.com/logo.png",
   "logo_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" ...></svg>"
 }]
 ```
+
+The consent page lists each requested scope with a checkbox, so users can grant some and refuse others. `scope_descriptions` (optional) sets the text shown for each scope.
 
 `default_resource` is only allowed when `resources.length === 1`. `sso_mode` defaults to `isolated` (`__Host-as_sess_{app_id}` cookies). Email subject placeholders: `{{otp}}`, `{{app_name}}`, `{{email}}`, `{{expiry_minutes}}`, `{{support_email}}`.
 

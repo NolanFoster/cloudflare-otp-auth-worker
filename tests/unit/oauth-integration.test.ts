@@ -100,7 +100,7 @@ describe('OAuth HTTP integration', () => {
     authorizeUrl.searchParams.set('code_challenge', challenge);
     authorizeUrl.searchParams.set('code_challenge_method', 'S256');
     authorizeUrl.searchParams.set('resource', 'https://api.example.com');
-    authorizeUrl.searchParams.set('scope', 'read');
+    authorizeUrl.searchParams.set('scope', 'read write');
     authorizeUrl.searchParams.set('state', 'xyz');
 
     const loginPage = await app.fetch(new Request(authorizeUrl), env);
@@ -137,6 +137,12 @@ describe('OAuth HTTP integration', () => {
     );
     expect(loginRes.status).toBe(200);
 
+    // Cloudflare rejects mail without these headers, and the page hides send failures.
+    const [sent] = vi.mocked(env.send_email.send).mock.calls[0] as unknown as [{ raw: string }];
+    const mailHeaders = sent.raw.split('\r\n\r\n')[0];
+    expect(mailHeaders).toMatch(/^Message-ID: <[^\s@<>]+@example\.com>$/m);
+    expect(mailHeaders).toMatch(/^Date: .+ GMT$/m);
+
     // Read OTP from D1 by verifying with known generation — peek hash is hard;
     // instead read last inserted salt/hash is opaque. Re-send won't help.
     // Pull otp by replacing store path: read from send_email mock is empty.
@@ -172,9 +178,32 @@ describe('OAuth HTTP integration', () => {
     expect(otpRes.status).toBe(200);
     const consentHtml = await otpRes.text();
     expect(consentHtml).toContain('Allow');
+    expect(consentHtml).toContain('type="checkbox" name="grant:read"');
+    expect(consentHtml).toContain('type="checkbox" name="grant:write"');
 
     const consentCookies = [setCookie, otpRes.headers.get('Set-Cookie')].filter(Boolean).join('; ');
 
+    // Approving nothing (or a scope that was never requested) re-renders the page.
+    const nothing = await app.fetch(
+      new Request('http://localhost/authorize/consent', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Cookie: `__Host-oauth_csrf=${csrf}`
+        },
+        body: new URLSearchParams({
+          auth_request_id: authRequestId!,
+          csrf: csrf!,
+          'grant:admin': '1',
+          decision: 'approve'
+        })
+      }),
+      env
+    );
+    expect(nothing.status).toBe(400);
+    expect(await nothing.text()).toContain('Select at least one permission');
+
+    // The user unticks "write": only "read" is granted.
     const consentRes = await app.fetch(
       new Request('http://localhost/authorize/consent', {
         method: 'POST',
@@ -187,6 +216,7 @@ describe('OAuth HTTP integration', () => {
         body: new URLSearchParams({
           auth_request_id: authRequestId!,
           csrf: csrf!,
+          'grant:read': '1',
           decision: 'approve'
         }),
         redirect: 'manual'
