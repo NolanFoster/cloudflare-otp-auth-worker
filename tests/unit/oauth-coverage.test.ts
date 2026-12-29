@@ -178,6 +178,26 @@ describe('coverage boosters', () => {
     }
   });
 
+  it('returns to Google by page, since a redirected form would be blocked', async () => {
+    const google = 'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-1';
+    const params = { state: 'a"b&c', iss: 'https://auth.example' };
+    for (const [res, expected] of [
+      [redirectWithCode(google, { code: 'c', ...params }), ['code', 'c']],
+      [redirectWithError(google, { error: 'access_denied', ...params }), ['error', 'access_denied']]
+    ] as const) {
+      expect(res.status).toBe(200);
+      expect(res.headers.has('Location')).toBe(false);
+      expect(res.headers.get('Cache-Control')).toBe('no-store');
+      const href = /content="0;url=([^"]+)"/.exec(await res.text())![1]!.replace(/&amp;/g, '&');
+      const url = new URL(href);
+      expect(url.origin + url.pathname).toBe(google);
+      expect([url.searchParams.get(expected[0]), url.searchParams.get('state')]).toEqual([expected[1], 'a"b&c']);
+    }
+    for (const other of ['https://claude.ai/cb', 'https://oauth-redirect.googleusercontent.com.example.org/r/1']) {
+      expect(redirectWithCode(other, { code: 'c', ...params }).status).toBe(302);
+    }
+  });
+
   it('covers apps parse edge cases and logo branding redirect', async () => {
     expect(parseAppsConfig(undefined).ok).toBe(true);
     expect(parseAppsConfig('not-json').ok).toBe(false);
