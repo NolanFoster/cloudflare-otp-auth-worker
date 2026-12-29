@@ -151,8 +151,13 @@ Scheduled cleanup runs daily (`crons = ["0 3 * * *"]`) for unused DCR clients, e
 
 - `npm run dev` — `wrangler dev`  
 - `npm run deploy` — `wrangler deploy`  
+- `npm run deploy:production` — apply D1 migrations, then deploy with `wrangler.production.toml`  
 - `npm run lint` / `npm run typecheck` / `npm run test:coverage`  
 - `npm run deploy:test` — deploy + smoke `test-email.js` (set `AUTH_WORKER_BASE_URL` for a remote worker)
+
+## Automatic deploys
+
+The hosted instance is deployed by [Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/) on every push to `main`, with build command `npm run ci` and deploy command `npm run deploy:production`. If a test or a migration fails, nothing is deployed. The old version keeps running while a migration is applied, so a migration must also work with the code before it.
 
 ## License
 
