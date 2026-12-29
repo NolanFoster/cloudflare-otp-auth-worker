@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { Env } from '../../types/env';
 import { sha256Hex } from '../base64';
-import { authenticateClient } from '../client-auth';
+import { authenticateClient, clientAuthFailed } from '../client-auth';
 import { requireAuthDb } from '../config';
 import { DEVICE_GRANT, pollDevice, wasReplayed } from '../device';
 import { oauthJsonError } from '../errors';
@@ -44,12 +44,8 @@ tokenRoutes.post('/token', async (c) => {
     const grantType = body.grant_type;
 
     // Before any grant is consumed, so a wrong secret can't burn a valid code or refresh token.
-    const authorization = c.req.header('Authorization');
-    const auth = await authenticateClient(db, body, authorization);
-    if (!auth.ok) {
-      if (authorization) c.header('WWW-Authenticate', 'Basic realm="token"');
-      return oauthJsonError(c, 401, 'invalid_client', 'Client authentication failed');
-    }
+    const auth = await authenticateClient(db, body, c.req.header('Authorization'));
+    if (!auth.ok) return clientAuthFailed(c);
     if (auth.clientId) body.client_id = auth.clientId;
 
     if (grantType === 'authorization_code') {

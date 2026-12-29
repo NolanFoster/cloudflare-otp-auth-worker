@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import app from '@/index';
 import { sha256Hex } from '@/oauth/base64';
+import { DEVICE_GRANT } from '@/oauth/device';
 import { computeS256Challenge } from '@/oauth/pkce';
 import { createTestAuthDb, type MemoryD1Database } from '../helpers/memory-d1';
 import { DEMO_APPS_CONFIG, generateTestSigningMaterial } from '../helpers/oauth-keys';
@@ -126,6 +127,30 @@ describe('clients with a secret (Gemini)', () => {
     expect((await token({ ...grant, client_id }, basic('other', client_secret))).status).toBe(401);
     expect((await token(grant, { Authorization: 'Basic %%%' })).status).toBe(400);
     expect((await token(grant, basic(client_id, client_secret))).status).toBe(200);
+  });
+
+  it('needs the secret to start and poll a device sign-in', async () => {
+    const { client_id, client_secret } = await register({
+      grant_types: [DEVICE_GRANT, 'refresh_token'],
+      token_endpoint_auth_method: 'client_secret_basic'
+    });
+    const start = (body: Record<string, string>, headers: Record<string, string> = {}) =>
+      app.fetch(
+        new Request('http://localhost/device_authorization', {
+          method: 'POST',
+          headers,
+          body: new URLSearchParams({ resource: 'https://api.example.com', ...body })
+        }),
+        env
+      );
+    expect((await start({ client_id })).status).toBe(401);
+    const started = await start({}, basic(client_id, client_secret));
+    expect(started.status).toBe(200);
+
+    const { device_code } = (await started.json()) as { device_code: string };
+    const poll = { grant_type: DEVICE_GRANT, device_code };
+    expect((await token({ ...poll, client_id })).body.error).toBe('invalid_client');
+    expect((await token(poll, basic(client_id, client_secret))).body.error).toBe('authorization_pending');
   });
 
   it('gives public clients no secret and asks them for none', async () => {

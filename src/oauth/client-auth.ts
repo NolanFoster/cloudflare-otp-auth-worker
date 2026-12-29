@@ -1,10 +1,12 @@
 /**
- * Client authentication at the token endpoint (RFC 6749 §2.3.1).
+ * Client authentication (RFC 6749 §2.3.1).
  * Clients that registered without a secret identify themselves by client_id only.
  */
 
+import type { Context } from 'hono';
 import { timingSafeEqual } from '../utils/crypto';
 import { sha256Hex } from './base64';
+import { oauthJsonError } from './errors';
 
 function parseBasic(header: string | undefined): { id: string; secret: string } | null {
   const encoded = /^Basic +(\S+)$/i.exec(header ?? '')?.[1];
@@ -26,7 +28,7 @@ function parseBasic(header: string | undefined): { id: string; secret: string } 
  */
 export async function authenticateClient(
   db: D1Database,
-  body: Record<string, string>,
+  body: { client_id?: string; client_secret?: string },
   authorization: string | undefined
 ): Promise<{ ok: true; clientId: string | undefined } | { ok: false }> {
   const basic = parseBasic(authorization);
@@ -45,4 +47,9 @@ export async function authenticateClient(
     return { ok: false };
   }
   return { ok: true, clientId };
+}
+
+export function clientAuthFailed(c: Context): Response {
+  if (c.req.header('Authorization')) c.header('WWW-Authenticate', 'Basic realm="oauth"');
+  return oauthJsonError(c, 401, 'invalid_client', 'Client authentication failed');
 }

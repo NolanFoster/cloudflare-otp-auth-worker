@@ -75,7 +75,7 @@ curl -s https://auth.example.com/register \
   -d '{"redirect_uris":["http://127.0.0.1:54321/callback"],"token_endpoint_auth_method":"none","client_name":"Local MCP"}'
 ```
 
-Clients that ask for `client_secret_post` or `client_secret_basic` (Gemini does) get a `client_secret` in the response. It is shown once, and `/token` then requires it. PKCE is still required.
+Clients that ask for `client_secret_post` or `client_secret_basic` (Gemini does) get a `client_secret` in the response. It is shown once, and `/token` and `/device_authorization` then require it. PKCE is still required.
 
 ### Clients without a browser redirect
 

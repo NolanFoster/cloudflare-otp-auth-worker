@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { Env } from '../../types/env';
 import { computeGrantedScopes, parseScopeParam } from '../apps';
+import { authenticateClient, clientAuthFailed } from '../client-auth';
 import { clientIp, loadApps, requireAuthDb } from '../config';
 import {
   createDeviceCode,
@@ -38,7 +39,13 @@ deviceRoutes.post('/device_authorization', async (c) => {
       resources = form.getAll('resource');
     }
 
-    const client = await loadClient(db, get('client_id') ?? '');
+    const auth = await authenticateClient(
+      db,
+      { client_id: get('client_id'), client_secret: get('client_secret') },
+      c.req.header('Authorization')
+    );
+    if (!auth.ok) return clientAuthFailed(c);
+    const client = await loadClient(db, auth.clientId ?? '');
     if (!client) return oauthJsonError(c, 401, 'invalid_client', 'Unknown client_id');
     if (!(JSON.parse(client.grant_types) as string[]).includes(DEVICE_GRANT)) {
       return oauthJsonError(
