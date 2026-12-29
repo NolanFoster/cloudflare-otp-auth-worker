@@ -3,6 +3,7 @@
  */
 
 import { Env } from '../types/env';
+import { CLIENT_AUTH_METHODS } from './dcr';
 import { DEVICE_GRANT } from './device';
 
 /** Strip a single trailing slash for path joining; issuer claim keeps JWT_ISSUER verbatim. */
@@ -28,7 +29,7 @@ export function buildAuthorizationServerMetadata(env: Env): Record<string, unkno
     response_types_supported: ['code'],
     grant_types_supported: ['authorization_code', 'refresh_token', DEVICE_GRANT],
     code_challenge_methods_supported: ['S256'],
-    token_endpoint_auth_methods_supported: ['none'],
+    token_endpoint_auth_methods_supported: [...CLIENT_AUTH_METHODS],
     authorization_response_iss_parameter_supported: true
   };
 }

@@ -75,6 +75,8 @@ curl -s https://auth.example.com/register \
   -d '{"redirect_uris":["http://127.0.0.1:54321/callback"],"token_endpoint_auth_method":"none","client_name":"Local MCP"}'
 ```
 
+Clients that ask for `client_secret_post` or `client_secret_basic` (Gemini does) get a `client_secret` in the response. It is shown once, and `/token` and `/device_authorization` then require it. PKCE is still required.
+
 ### Clients without a browser redirect
 
 Headless agents can use a device code. Register without a redirect, then ask for a code:
@@ -94,7 +96,7 @@ curl -s https://auth.example.com/token -d client_id=CLIENT_ID -d device_code=DEV
   --data-urlencode grant_type=urn:ietf:params:oauth:grant-type:device_code
 ```
 
-Codes last 10 minutes and work once. Tokens are refreshed as in any other sign-in. When upgrading, apply `migrations/0002_device_codes.sql` before deploying.
+Codes last 10 minutes and work once. Tokens are refreshed as in any other sign-in. When upgrading, apply the new files in `migrations/` before deploying.
 
 ## Configuration
 

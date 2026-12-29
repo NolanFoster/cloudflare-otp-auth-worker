@@ -354,7 +354,7 @@ describe('branch coverage sweeps', () => {
         headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.50' },
         body: JSON.stringify({
           redirect_uris: ['https://app.example.com/cb'],
-          token_endpoint_auth_method: 'client_secret_basic'
+          token_endpoint_auth_method: 'private_key_jwt'
         })
       }),
       env

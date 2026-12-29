@@ -48,7 +48,11 @@ describe('discovery + JWKS + ES256 access tokens', () => {
       'urn:ietf:params:oauth:grant-type:device_code'
     ]);
     expect(doc.code_challenge_methods_supported).toEqual(['S256']);
-    expect(doc.token_endpoint_auth_methods_supported).toEqual(['none']);
+    expect(doc.token_endpoint_auth_methods_supported).toEqual([
+      'none',
+      'client_secret_post',
+      'client_secret_basic'
+    ]);
     expect(doc.authorization_response_iss_parameter_supported).toBe(true);
   });
 

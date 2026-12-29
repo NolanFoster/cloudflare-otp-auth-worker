@@ -25,6 +25,7 @@ export interface OAuthClientRow {
   logo_uri: string | null;
   redirect_uris: string;
   token_endpoint_auth_method: string;
+  client_secret_hash: string | null;
   grant_types: string;
   response_types: string;
   created_at: number;
