@@ -1,10 +1,14 @@
 /**
- * Dynamic Client Registration (RFC 7591) — public clients only.
+ * Dynamic Client Registration (RFC 7591).
+ * Clients are public unless they ask for a secret. PKCE is required either way.
  */
 
 import { randomBase64Url, sha256Hex } from './base64';
 import { DEVICE_GRANT } from './device';
 import { validateRedirectUriList } from './redirect';
+
+export const CLIENT_AUTH_METHODS = ['none', 'client_secret_post', 'client_secret_basic'] as const;
+type ClientAuthMethod = (typeof CLIENT_AUTH_METHODS)[number];
 
 const MAX_CLIENT_NAME = 100;
 const MAX_URI_BYTES = 2048;
@@ -23,11 +27,13 @@ export type DcrResult =
   | {
       ok: true;
       client_id: string;
+      /** Shown once; only its hash is stored. */
+      client_secret?: string;
       client_name?: string;
       client_uri?: string;
       logo_uri?: string;
       redirect_uris: string[];
-      token_endpoint_auth_method: 'none';
+      token_endpoint_auth_method: ClientAuthMethod;
       grant_types: string[];
       response_types: string[];
       client_id_issued_at: number;
@@ -71,13 +77,13 @@ export async function registerClient(
   },
   now = Date.now()
 ): Promise<DcrResult> {
-  const method = body.token_endpoint_auth_method ?? 'none';
-  if (method !== 'none') {
+  const method = CLIENT_AUTH_METHODS.find((m) => m === (body.token_endpoint_auth_method ?? 'none'));
+  if (!method) {
     return {
       ok: false,
       status: 400,
       error: 'invalid_client_metadata',
-      error_description: 'only token_endpoint_auth_method "none" is supported'
+      error_description: `token_endpoint_auth_method must be one of: ${CLIENT_AUTH_METHODS.join(', ')}`
     };
   }
 
@@ -189,13 +195,14 @@ export async function registerClient(
   }
 
   const clientId = randomBase64Url(16);
+  const clientSecret = method === 'none' ? undefined : randomBase64Url(32);
   await db
     .prepare(
       `INSERT INTO oauth_clients
         (client_id, client_name, client_uri, logo_uri, redirect_uris,
-         token_endpoint_auth_method, grant_types, response_types,
+         token_endpoint_auth_method, client_secret_hash, grant_types, response_types,
          created_at, last_used_at, created_ip_hash)
-       VALUES (?, ?, ?, ?, ?, 'none', ?, ?, ?, NULL, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`
     )
     .bind(
       clientId,
@@ -203,6 +210,8 @@ export async function registerClient(
       (clientUriResult as string | undefined) ?? null,
       (logoUriResult as string | undefined) ?? null,
       JSON.stringify(redirects.uris),
+      method,
+      clientSecret ? await sha256Hex(clientSecret) : null,
       JSON.stringify(grantTypes),
       JSON.stringify(responseTypes),
       now,
@@ -213,11 +222,12 @@ export async function registerClient(
   return {
     ok: true,
     client_id: clientId,
+    client_secret: clientSecret,
     client_name: clientName,
     client_uri: clientUriResult as string | undefined,
     logo_uri: logoUriResult as string | undefined,
     redirect_uris: redirects.uris,
-    token_endpoint_auth_method: 'none',
+    token_endpoint_auth_method: method,
     grant_types: grantTypes,
     response_types: responseTypes,
     client_id_issued_at: Math.floor(now / 1000)

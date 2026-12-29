@@ -25,6 +25,7 @@ registerRoutes.post('/register', async (c) => {
     });
 
     if (!result.ok) {
+      console.warn('DCR rejected', result.error, result.error_description);
       return c.json(
         { error: result.error, error_description: result.error_description },
         result.status as 400
@@ -34,6 +35,10 @@ registerRoutes.post('/register', async (c) => {
     return c.json(
       {
         client_id: result.client_id,
+        ...(result.client_secret && {
+          client_secret: result.client_secret,
+          client_secret_expires_at: 0
+        }),
         client_name: result.client_name,
         client_uri: result.client_uri,
         logo_uri: result.logo_uri,
@@ -43,7 +48,8 @@ registerRoutes.post('/register', async (c) => {
         response_types: result.response_types,
         client_id_issued_at: result.client_id_issued_at
       },
-      201
+      201,
+      { 'Cache-Control': 'no-store' }
     );
   } catch (err) {
     console.error('DCR error', err);

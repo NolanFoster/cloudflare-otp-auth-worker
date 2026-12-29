@@ -3,7 +3,8 @@
  */
 
 const MAX_REDIRECT_URI_BYTES = 2048;
-const MAX_REDIRECT_URIS = 5;
+// Gemini registers six for one connection.
+const MAX_REDIRECT_URIS = 10;
 
 export type RedirectValidateResult =
   | { ok: true; uri: string }

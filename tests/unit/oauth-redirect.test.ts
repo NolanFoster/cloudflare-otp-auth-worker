@@ -22,18 +22,11 @@ describe('redirect_uri validation', () => {
     expect(validateRedirectUri('https://app.example.com/cb\n').ok).toBe(false);
   });
 
-  it('caps 1..5 URIs', () => {
+  it('caps 1..10 URIs', () => {
+    const uris = (n: number) => Array.from({ length: n }, (_, i) => `https://a.example.com/${i}`);
     expect(validateRedirectUriList([]).ok).toBe(false);
-    expect(
-      validateRedirectUriList([
-        'https://a.example.com/1',
-        'https://a.example.com/2',
-        'https://a.example.com/3',
-        'https://a.example.com/4',
-        'https://a.example.com/5',
-        'https://a.example.com/6'
-      ]).ok
-    ).toBe(false);
+    expect(validateRedirectUriList(uris(10)).ok).toBe(true);
+    expect(validateRedirectUriList(uris(11)).ok).toBe(false);
   });
 
   it('allows loopback port variance only for http 127.0.0.1/[::1]', () => {
